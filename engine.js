@@ -88,7 +88,8 @@ function rentOf(g, t) {
   else if (g.level[t.i] > 0) r = t.rent[g.level[t.i]];
   else {
     const c = countGroup(g, o, t.g);
-    r = t.rent[0] * (c === 3 ? 2 : c === 2 ? g.cfg.partial : 1);
+    const size = GROUP_TILES[t.g].length;
+    r = t.rent[0] * (c === size ? 2 : (c === 2 && size === 3) ? g.cfg.partial : 1);
   }
   if (g.final) r *= 2;
   return Math.round(r);

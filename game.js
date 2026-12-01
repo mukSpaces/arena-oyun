@@ -3,10 +3,15 @@
 const E = require('./engine');
 const { BOARD, GROUP_TILES } = E;
 
-const NAMES = ['Başlangıç', 'Pendik', 'Tuzla', 'Şans', 'Marmaray', 'Kartal', 'Şans', 'Maltepe', 'Hapis',
-  'Ataşehir', 'Üsküdar', 'Vergi', 'Kadıköy', 'Metrobüs', 'Moda', 'Şans', 'Serbest Park', 'Beyoğlu', 'Şişli', 'Şans',
-  'Beşiktaş', 'Vapur', 'Sarıyer', 'Bebek', 'Hapse Git', 'Etiler', 'Vergi', 'Levent', 'Tramvay', 'Nişantaşı', 'Şans', 'Boğaz'];
-const COLORS = ['#e74c3c', '#3498db', '#2ecc71', '#f1c40f', '#9b59b6', '#e67e22'];
+// Adana mahalleleri. Nüfusa göre fiyat: en kalabalık mahalleler en pahalı grupta (F), en az kalabalık E→A.
+// Kaynaklı sıra (haber/TÜİK ADNKS): Yeşilyurt 67.491 > Toros 62.130 > Huzurevleri 60.590 > Gülbahçesi 49.397 > Yurt 44.250 > Güzelyalı 42.399 > Gürselpaşa 38.622.
+// Diğer 10 mahallenin nüfus sırası DOĞRULANMADI; yaklaşık yerleşim, düzenlemek için bu listeyi değiştir.
+const NAMES = ['Başlangıç', '19 Mayıs', 'Akdam', 'Şans', 'Metro', 'Tepebağ', 'Şans', 'Beyazevler', 'Hapis',
+  'Sarıyakup', 'Cemalpaşa', 'Vergi', 'Reşatbey', 'Tren Garı', 'Belediye Evleri', 'Şans',
+  'Serbest Park', 'Yeşilevler', 'Kurtuluş', 'Şans', 'Gürselpaşa', 'Otogar', 'Güzelyalı', 'Yurt', 'Hapse Git',
+  'Gülbahçesi', 'Vergi', 'Huzurevleri', 'Havalimanı', 'Toros', 'Şans', 'Yeşilyurt'];
+const COLORS = ['#e5484d', '#3b82f6', '#22a05b', '#f5a400', '#8b5cf6', '#ec6a1e'];
+const AVATARS = ['🦊', '🐼', '🐯', '🐸', '🦄', '🐙'];
 const T = { turn: 40000, auction: 20000, trade: 30000, botDelay: 1800 };
 
 function mkGame(names, seed) {
@@ -137,7 +142,7 @@ const ACTIONS = {
     const tr = { from: p.id, to: to.id, give: (a.give || []).map(Number), get: (a.get || []).map(Number), giveCash: Math.max(0, Math.floor(+a.giveCash || 0)), getCash: Math.max(0, Math.floor(+a.getCash || 0)) };
     const e = checkTrade(g, tr); if (e) return err(e);
     if (!tr.give.length && !tr.get.length && !tr.giveCash && !tr.getCash) return err('Boş teklif');
-    g.trade = tr; g.tradeDeadline = Date.now() + T.trade;
+    g.trade = tr; g.tradeDeadline = Date.now() + T.trade; g.tradeAt = Date.now();
     g.say(`${p.name} → ${to.name}: takas teklifi`);
   },
   accept(g, p) {
@@ -197,7 +202,11 @@ function tick(g, isConn) {
     if (g.players.filter(x => x.alive).every(x => pe.bids[x.id] !== undefined)) { resolveAuction(g); changed = true; }
     return changed;
   }
-  if (g.trade) return changed;
+  if (g.trade) { // bot/ayrılmış hedef teklifi kısa sürede reddeder
+    const tp = g.players[g.trade.to];
+    if (autopilot(g, tp, isConn(tp.id)) && now - g.tradeAt > 1500) { g.say(`${tp.name} takas teklifini reddetti`); g.trade = null; changed = true; }
+    return changed;
+  }
   const expired = now > g.deadline;
   if (!(auto ? botReady(T.botDelay) : expired)) return changed;
   if (!auto) p.afk++;
@@ -220,8 +229,8 @@ function view(g, you, conn) {
     lastRoll: g.lastRoll, over: g.over, winner: g.winner, endReason: g.endReason, trade: g.trade, tradeDeadline: g.tradeDeadline, you,
     owner: g.owner, level: g.level, log: g.logs.slice(-14),
     board: BOARD.map(t => ({ i: t.i, type: t.type, g: t.g, price: t.price, houseCost: t.houseCost, rent: t.rent, name: NAMES[t.i] })),
-    players: g.players.map((p, i) => ({ id: i, name: p.name, color: COLORS[i], cash: p.cash, pos: p.pos, alive: p.alive, jail: p.jail, nw: Math.round(E.netWorth(g, p)), lapped: p.lapped, online: conn(i), afk: p.afk >= 2 })),
+    players: g.players.map((p, i) => ({ id: i, name: p.name, color: COLORS[i], av: AVATARS[i], cash: p.cash, pos: p.pos, alive: p.alive, jail: p.jail, nw: Math.round(E.netWorth(g, p)), lapped: p.lapped, online: conn(i), afk: p.afk >= 2 })),
   };
 }
 
-module.exports = { mkGame, act, tick, view, COLORS, NAMES };
+module.exports = { mkGame, act, tick, view, COLORS, AVATARS, NAMES };
