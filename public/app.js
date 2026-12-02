@@ -8,7 +8,7 @@ let sess = null, S = null, es = null, tradeDraft = null, last = {}, tokEls = {},
 let gameBuilt = false, zoom = 1, lastFx = 0, lastRoll = -1, rollAnim = -1, moveHold = 0, lastBanner = 0, lastKey = '', bidVal = 0, bidTile = -1, lockedBid = null, resultShown = false, setOpen = false;
 try { sess = JSON.parse(localStorage.getItem('arena')); zoom = +localStorage.getItem('arena-zoom') || 1; } catch {}
 
-const APP_VERSION = '2.0.1';
+const APP_VERSION = '2.0.2';
 const api = async (path, body, ms = 20000) => {
   const ctl = typeof AbortController !== 'undefined' ? new AbortController() : null, to = setTimeout(() => ctl && ctl.abort(), ms);
   try { const r = await fetch('/api/' + path, { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ ...body, ...(sess || {}) }), signal: ctl ? ctl.signal : undefined }); return await r.json(); }
@@ -24,11 +24,20 @@ const unlock = () => { SFX.unlock(); };
 document.addEventListener('pointerdown', unlock, { once: true });
 
 // ---- bağlantı / varlık ----
+let gotMsg = false, sseT = null, pollT = null;
+function handleState(n) { const t = document.getElementById('toast'); if (t && /açılıyor|katılınıyor/i.test(t.textContent)) t.remove(); n.off = n.now ? n.now - Date.now() : 0; const prev = S; preState(prev, n); S = n; render(); postState(prev, n); }
+function stopPoll() { clearInterval(pollT); pollT = null; }
+function startPoll() { // canlı bağlantı (SSE) bir proxy tarafından engelleniyorsa yoklama moduna geç
+  if (pollT || !sess) return; let busyP = false;
+  pollT = setInterval(async () => { if (busyP || !sess) return; busyP = true; const r = await api('state', {}, 8000); busyP = false;
+    if (r.error) { if (/Oturum/.test(r.error)) { stopPoll(); localStorage.removeItem('arena'); sess = null; S = null; render(); toast('Oda bulunamadı ya da oturum kapandı'); } return; }
+    $('#conn').hidden = true; handleState(r); }, 1500);
+}
 function connect() {
-  if (es) es.close();
+  if (es) es.close(); gotMsg = false; stopPoll(); clearTimeout(sseT); sseT = setTimeout(() => { if (!gotMsg) startPoll(); }, 4000);
   es = new EventSource(`/api/events?code=${sess.code}&token=${sess.token}`);
-  es.onmessage = e => { $('#conn').hidden = true; const n = JSON.parse(e.data); n.off = n.now - Date.now(); const prev = S; preState(prev, n); S = n; render(); postState(prev, n); };
-  es.onerror = () => { $('#conn').hidden = false; if (es.readyState === 2) { localStorage.removeItem('arena'); sess = null; S = null; render(); toast('Oda bulunamadı ya da oturum kapandı'); } };
+  es.onmessage = e => { gotMsg = true; stopPoll(); $('#conn').hidden = true; handleState(JSON.parse(e.data)); };
+  es.onerror = () => { if (!pollT) $('#conn').hidden = false; if (!gotMsg) startPoll(); if (es.readyState === 2 && !pollT) { localStorage.removeItem('arena'); sess = null; S = null; render(); toast('Oda bulunamadı ya da oturum kapandı'); } };
 }
 setInterval(() => { if (sess && S) api('ping', {}); }, 5000);
 document.addEventListener('visibilitychange', () => { if (document.visibilityState === 'visible' && sess) { api('ping', {}); if (!es || es.readyState === 2) connect(); } });

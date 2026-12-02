@@ -31,14 +31,17 @@ function lobbyView(r, you) {
   return { lobby: true, code: r.code, you, host: r.members.indexOf(r.host), started: false, settings: settingsOf(r), schema: SCHEMA,
     players: r.members.map((m, i) => ({ id: m.id, name: m.name, color: G.COLORS[i], av: G.AVATARS[i], bot: !!m.isBot, online: m.isBot || here(m) })) };
 }
-function push(r) {
+function payload(r, m) { // bir üyenin göreceği durum (SSE ve yoklama aynı veriyi kullanır)
   const conn = i => here(r.members[i]);
+  if (!r.g) return lobbyView(r, m.id);
+  const data = { ...G.view(r.g, m.id, conn), code: r.code, host: r.members.indexOf(r.host) };
+  data.players.forEach((p, i) => { p.bot = !!r.members[i].isBot; });
+  return data;
+}
+function push(r) {
   for (const m of r.members) {
     if (!m.conns.size) continue;
-    let data;
-    if (r.g) { data = { ...G.view(r.g, m.id, conn), code: r.code, host: r.members.indexOf(r.host) }; data.players.forEach((p, i) => { p.bot = !!r.members[i].isBot; }); }
-    else data = lobbyView(r, m.id);
-    const msg = `data: ${JSON.stringify(data)}\n\n`;
+    const msg = `data: ${JSON.stringify(payload(r, m))}\n\n`;
     for (const res of m.conns) res.write(msg);
   }
 }
@@ -76,6 +79,7 @@ const server = http.createServer(async (req, res) => {
     if (!r || !m) return json(res, { error: 'Oturum geçersiz' }, 401);
     r.last = Date.now();
     switch (u.pathname) {
+      case '/api/state': { const was = here(m); comeBack(r, m); if (!was) push(r); return json(res, payload(r, m)); } // SSE geçmiyorsa istemci yoklar
       case '/api/ping': { const was = here(m); comeBack(r, m); if (!was) push(r); return json(res, { ok: true }); }
       case '/api/away': m.seen = 0; push(r); return json(res, { ok: true }); // sekme kapandı: hemen bota devret
       case '/api/leave': {
@@ -115,7 +119,7 @@ const server = http.createServer(async (req, res) => {
     }
     return json(res, { error: 'yok' }, 404);
   }
-  if (u.pathname === '/api/health') { res.writeHead(200, { 'Content-Type': 'application/json' }); return res.end(JSON.stringify({ ok: true, v: '2.0.1', rooms: rooms.size })); }
+  if (u.pathname === '/api/health') { res.writeHead(200, { 'Content-Type': 'application/json' }); return res.end(JSON.stringify({ ok: true, v: '2.0.2', rooms: rooms.size })); }
   if (u.pathname === '/api/events') {
     const [r, m] = find(u.searchParams.get('code'), u.searchParams.get('token'));
     if (!r || !m) { res.writeHead(401); return res.end(); }
