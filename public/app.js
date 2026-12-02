@@ -8,9 +8,17 @@ let sess = null, S = null, es = null, tradeDraft = null, last = {}, tokEls = {},
 let gameBuilt = false, zoom = 1, lastFx = 0, lastRoll = -1, rollAnim = -1, moveHold = 0, lastBanner = 0, lastKey = '', bidVal = 0, bidTile = -1, lockedBid = null, resultShown = false, setOpen = false;
 try { sess = JSON.parse(localStorage.getItem('arena')); zoom = +localStorage.getItem('arena-zoom') || 1; } catch {}
 
-const api = async (path, body) => { try { const r = await fetch('/api/' + path, { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ ...body, ...(sess || {}) }) }); return await r.json(); } catch { return { error: 'Sunucuya ulaşılamadı' }; } };
+const APP_VERSION = '2.0.1';
+const api = async (path, body, ms = 20000) => {
+  const ctl = typeof AbortController !== 'undefined' ? new AbortController() : null, to = setTimeout(() => ctl && ctl.abort(), ms);
+  try { const r = await fetch('/api/' + path, { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ ...body, ...(sess || {}) }), signal: ctl ? ctl.signal : undefined }); return await r.json(); }
+  catch (e) { return { error: e && e.name === 'AbortError' ? 'Sunucu yanıt vermedi (uyanıyor olabilir), birkaç saniye sonra tekrar dene' : 'Sunucuya ulaşılamadı' }; }
+  finally { clearTimeout(to); }
+};
+window.addEventListener('error', e => { try { toast('Hata: ' + (e.message || 'bilinmeyen')); } catch {} });
+window.addEventListener('unhandledrejection', e => { try { toast('Hata: ' + ((e.reason && e.reason.message) || e.reason)); } catch {} });
 const act = async a => { const r = await api('act', { action: a }); if (r.error) toast(r.error); return r; };
-function toast(m) { const t = document.createElement('div'); t.id = 'toast'; t.textContent = m; document.body.appendChild(t); setTimeout(() => t.remove(), 2600); }
+function toast(m) { const old = document.getElementById('toast'); if (old) old.remove(); const t = document.createElement('div'); t.id = 'toast'; t.textContent = m; document.body.appendChild(t); setTimeout(() => t.remove(), 2600); }
 function setHTML(sel, html) { const el = $(sel); if (el && el._h !== html) { el.innerHTML = html; el._h = html; } return el; }
 const unlock = () => { SFX.unlock(); };
 document.addEventListener('pointerdown', unlock, { once: true });
@@ -27,10 +35,17 @@ document.addEventListener('visibilitychange', () => { if (document.visibilitySta
 window.addEventListener('pageshow', () => { if (sess) { api('ping', {}); if (!es || es.readyState === 2) connect(); } });
 window.addEventListener('pagehide', () => { if (sess && S) navigator.sendBeacon('/api/away', new Blob([JSON.stringify(sess)], { type: 'application/json' })); });
 
+let busy = false;
 async function home(kind) {
-  const name = $('#nm').value.trim(), code = ($('#cd') || {}).value;
-  const r = await api(kind, { name, code }); if (r.error) { toast(r.error); return; }
-  sess = { code: r.code, token: r.token }; localStorage.setItem('arena', JSON.stringify(sess)); connect();
+  if (busy) return;
+  const name = ($('#nm').value || '').trim(), code = ($('#cd') || {}).value;
+  if (!name) { toast('Önce adını yaz'); $('#nm').focus(); return; }
+  if (kind === 'join' && !(code || '').trim()) { toast('Oda kodunu yaz'); return; }
+  busy = true; document.querySelectorAll('#app button').forEach(b => { b.disabled = true; }); toast(kind === 'create' ? 'Oda açılıyor…' : 'Odaya katılınıyor…');
+  const r = await api(kind, { name, code });
+  busy = false; document.querySelectorAll('#app button').forEach(b => { b.disabled = false; });
+  if (r.error) { toast(r.error); return; }
+  sess = { code: r.code, token: r.token }; try { localStorage.setItem('arena', JSON.stringify(sess)); } catch {} connect();
 }
 function resume() { try { sess = JSON.parse(localStorage.getItem('arena-resume')); } catch { return; } localStorage.setItem('arena', JSON.stringify(sess)); localStorage.removeItem('arena-resume'); connect(); }
 async function leaveGame() {
@@ -59,7 +74,7 @@ function renderHome(app) {
   <button class="pri big-btn" style="margin-top:6px" onclick="localStorage.setItem('arena-name',$('#nm').value);home('create')">Yeni oda aç</button>
   <div class="card"><b>Odaya katıl</b><input id="cd" placeholder="Oda kodu" maxlength="4" value="${esc(q)}" style="text-transform:uppercase;letter-spacing:6px;text-align:center;font-size:22px" autocapitalize="characters" autocomplete="off">
   <button style="width:100%" onclick="localStorage.setItem('arena-name',$('#nm').value);home('join')">Katıl</button></div>
-  <p class="mu">2–6 oyuncu (bot eklenebilir) · ~60–90 dk · herkes bir tur atana kadar satın alma kapalı</p>`;
+  <p class="mu">2–6 oyuncu (bot eklenebilir) · ~60–90 dk · herkes bir tur atana kadar satın alma kapalı</p><p class="mu" style="text-align:center;margin-top:24px">v${APP_VERSION}</p>`;
 }
 
 // ---- lobi + oda ayarları ----
