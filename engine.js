@@ -1,5 +1,5 @@
 'use strict';
-// Arena kural motoru v0.1 — saf mantık, UI/ağ yok. Sunucu ve istemci aynı dosyayı kullanacak.
+// Arena kural motoru v2 — saf mantık, UI/ağ yok. Simülasyon (botlar) ve canlı oyun aynı kuralları kullanır.
 
 function rng(seed) { // mulberry32
   let a = seed >>> 0;
@@ -31,33 +31,53 @@ const GROUP_TILES = {};
 BOARD.forEach(t => { if (t.type === 'prop') (GROUP_TILES[t.g] = GROUP_TILES[t.g] || []).push(t.i); });
 const STATIONS = BOARD.filter(t => t.type === 'station').map(t => t.i);
 
-// ---- Varsayılan kural seti ----
+// ---- Varsayılan kural seti (oda kurulurken ayarlanabilir) ----
 const ARENA = {
   startCash: 1000, salary: 150,
-  lock: true,            // herkes 1 tur atana kadar satın alma yok
-  auction: true,         // alınmayan arsa açık artırmaya gider
-  jackpot: false,        // Serbest Park'ta para toplanır
+  lock: true,              // herkes 1 tur atana kadar satın alma yok
+  auction: true,           // alınmayan arsa açık artırmaya gider
+  jackpot: false,
   bankruptToCreditor: false,
-  underdogBonus: 0.5,    // GO'dan geçen en düşük net değerli oyuncuya salary*bonus ekstra
-  maintenance: 2,        // tur başı mülk başına bakım gideri
-  finalRound: 28,        // Final Fazı: kiralar x2, her tur sonu en düşük net değer elenir
-  finalRoundByN: { 2: 40, 3: 34, 4: 30, 5: 27, 6: 25 }, // hedef süre ~60-90 dk için oyuncu sayısına göre
-  houseStock: 40,        // toplam ev seviyesi stoğu; biterse Final Fazı
-  roundCap: 60,          // en yüksek net değer kazanır (emniyet sınırı)
-  partial: 1.5,          // 2/3 grup kira çarpanı
-  chainJail: true,
+  underdogBonus: 0.5,      // GO'dan geçen en düşük net değerli oyuncuya salary*bonus ekstra
+  underdogEvery: 4,        // her N. tur sonunda en düşük net değerliye ekstra nakit (0 = kapalı)
+  underdogAmount: 60,
+  maintenance: 2,          // mülk başına tur başı bakım
+  maintMode: 'progressive',// 'flat' | 'progressive' (net değer ortalamanın üstündeyse artar)
+  wealthTaxEvery: 5,       // her N. tur sonunda lider net değerinin %X'ini bankaya öder (0 = kapalı)
+  wealthTaxPct: 6,
+  eventEvery: 3,           // her N. turda bir mahalle etkinliği (0 = kapalı)
+  earlyRounds: 8,          // ilk N turda aynı gruptan 3. mülk alınamaz (0 = kapalı)
+  buildPerTurn: 2,         // tur başına en fazla N inşaat (inşaat izni, 0 = sınırsız)
+  loans: true, loanRate: 10, maxDebt: 400, // bankadan kredi (her kendi turunun başında %loanRate faiz)
+  botAggro: 0.6,           // 0 pasif … 1 çok agresif
+  turnSeconds: 40,
+  finalRound: 28, finalRoundByN: { 2: 40, 3: 34, 4: 30, 5: 27, 6: 25 }, lengthMul: 1,
+  houseStock: 40, roundCap: 80, partial: 1.5,
 };
-const CLASSIC = { ...ARENA, lock: false, auction: false, jackpot: true, bankruptToCreditor: true, underdogBonus: 0,
-  maintenance: 0, finalRound: Infinity, houseStock: 32, roundCap: 400, partial: 1 };
+const CLASSIC = { ...ARENA, lock: false, auction: false, jackpot: true, bankruptToCreditor: true, underdogBonus: 0, underdogEvery: 0,
+  maintenance: 0, wealthTaxEvery: 0, eventEvery: 0, earlyRounds: 0, buildPerTurn: 0, loans: false,
+  finalRound: Infinity, finalRoundByN: null, houseStock: 32, roundCap: 400, partial: 1 };
 
 const DECK = [
   { t: 'cash', v: 100 }, { t: 'cash', v: 60 }, { t: 'cash', v: -50 }, { t: 'cash', v: -80 },
   { t: 'go' }, { t: 'jail' }, { t: 'back3' }, { t: 'poorest', v: 120 }, { t: 'richest', v: 80 },
   { t: 'payall', v: 20 }, { t: 'collectall', v: 20 }, { t: 'cash', v: 40 },
 ];
+const EVENTS = [
+  { type: 'festival', icon: '🎉', text: 'Festival: kiralar ×1.5' },
+  { type: 'roadwork', icon: '🚧', text: 'Yol çalışması: düşenler 30₺ öder' },
+  { type: 'renewal', icon: '🏗️', text: 'Kentsel dönüşüm: kiralar ×0.6' },
+];
 
 const nm = p => p.name || ('Oyuncu' + (p.id + 1));
 const say = (g, m) => { if (g.say) g.say(m); };
+const tn = (g, i) => (g.tileName ? g.tileName(i) : 'Kare ' + i);
+const glabel = (g, grp) => (g.groupLabel ? g.groupLabel(grp) : grp);
+const alive = g => g.players.filter(x => x.alive);
+function fx(g, o) { o.id = ++g.fxId; g.fx.push(o); if (g.fx.length > 14) g.fx.shift(); }
+function banner(g, icon, text, tone) { g.banner = { id: ++g.bannerId, icon, text, tone: tone || '' }; }
+function shuffle(a, rand) { for (let i = a.length - 1; i > 0; i--) { const j = Math.floor(rand() * (i + 1)); [a[i], a[j]] = [a[j], a[i]]; } return a; }
+const finalRoundFor = (cfg, n) => (cfg.finalRoundByN && cfg.finalRoundByN[n]) ? Math.max(3, Math.round(cfg.finalRoundByN[n] * (cfg.lengthMul || 1))) : cfg.finalRound;
 
 function newGame(n, cfg, seed) {
   const rand = rng(seed);
@@ -65,34 +85,58 @@ function newGame(n, cfg, seed) {
     cfg, rand, n, round: 1, final: false, parking: 0, open: !cfg.lock, houses: cfg.houseStock,
     owner: new Array(32).fill(-1), level: new Array(32).fill(0),
     players: [], deck: [], over: false, winner: -1, endReason: '', leaderAt8: -1,
+    events: [], fx: [], fxId: 0, banner: null, bannerId: 0, hist: [], stats: [],
   };
-  for (let i = 0; i < n; i++) g.players.push({ id: i, cash: cfg.startCash, pos: 0, alive: true, jail: 0, lapped: false, ghost: false });
+  for (let i = 0; i < n; i++) {
+    g.players.push({ id: i, cash: cfg.startCash, pos: 0, alive: true, jail: 0, lapped: false, ghost: false, debt: 0, built: 0 });
+    g.stats.push({ rentIn: 0, rentOut: 0, worst: 1 });
+  }
   g.deck = shuffle(DECK.slice(), rand);
   return g;
 }
-function shuffle(a, rand) { for (let i = a.length - 1; i > 0; i--) { const j = Math.floor(rand() * (i + 1)); [a[i], a[j]] = [a[j], a[i]]; } return a; }
 
 function netWorth(g, p) {
-  let w = p.cash;
+  let w = p.cash - (p.debt || 0);
   for (const t of BOARD) if (g.owner[t.i] === p.id) w += t.price + (t.houseCost || 0) * g.level[t.i] * 0.5;
   return w;
 }
-function ownedBy(g, id) { return BOARD.filter(t => g.owner[t.i] === id); }
-function hasGroup(g, id, grp) { return GROUP_TILES[grp].every(i => g.owner[i] === id); }
-function countGroup(g, id, grp) { return GROUP_TILES[grp].filter(i => g.owner[i] === id).length; }
+const ownedBy = (g, id) => BOARD.filter(t => g.owner[t.i] === id);
+const hasGroup = (g, id, grp) => GROUP_TILES[grp].every(i => g.owner[i] === id);
+const countGroup = (g, id, grp) => GROUP_TILES[grp].filter(i => g.owner[i] === id).length;
+const eventsOn = (g, grp) => g.events.filter(e => e.group === grp);
+
+// Erken oyun sınırı: ilk N turda 3 arsalık bir gruptan 3. arsayı alamazsın
+function canOwn(g, pid, t) {
+  if (!g.cfg.earlyRounds || g.round > g.cfg.earlyRounds || t.type !== 'prop') return true;
+  return !(GROUP_TILES[t.g].length >= 3 && countGroup(g, pid, t.g) >= 2);
+}
 
 function rentOf(g, t) {
   const o = g.owner[t.i];
   let r;
   if (t.type === 'station') r = t.rent[STATIONS.filter(i => g.owner[i] === o).length - 1];
-  else if (g.level[t.i] > 0) r = t.rent[g.level[t.i]];
   else {
-    const c = countGroup(g, o, t.g);
-    const size = GROUP_TILES[t.g].length;
-    r = t.rent[0] * (c === size ? 2 : (c === 2 && size === 3) ? g.cfg.partial : 1);
+    if (g.level[t.i] > 0) r = t.rent[g.level[t.i]];
+    else {
+      const c = countGroup(g, o, t.g), size = GROUP_TILES[t.g].length;
+      r = t.rent[0] * (c === size ? 2 : (c === 2 && size === 3) ? g.cfg.partial : 1);
+    }
+    for (const e of eventsOn(g, t.g)) { if (e.type === 'festival') r *= 1.5; else if (e.type === 'renewal') r *= 0.6; }
   }
   if (g.final) r *= 2;
   return Math.round(r);
+}
+
+// Progresif bakım: mülk sayısı × baz × (net değer / ortalama), 0.5x–2.5x
+function maintOf(g, p) {
+  const n = ownedBy(g, p.id).length, c = g.cfg;
+  if (!n || !c.maintenance) return 0;
+  let m = n * c.maintenance;
+  if (c.maintMode === 'progressive') {
+    const al = alive(g), avg = al.reduce((s, x) => s + netWorth(g, x), 0) / al.length;
+    m *= Math.min(2.5, Math.max(0.5, avg > 0 ? netWorth(g, p) / avg : 1));
+  }
+  return Math.round(m);
 }
 
 // borç ödeme: nakit yetmezse ev sat, sonra mülk bankaya yarı fiyata
@@ -103,53 +147,66 @@ function raise(g, p, need) {
     const props = ownedBy(g, p.id).sort((a, b) => a.price - b.price);
     if (!props.length) return false;
     const t = props[0]; g.owner[t.i] = -1; p.cash += Math.floor(t.price / 2);
+    say(g, `${nm(p)} borç için ${tn(g, t.i)} bankaya sattı`);
   }
   return true;
 }
 function bankrupt(g, p, creditor) {
-  say(g, `${nm(p)} elendi`);
-  p.alive = false; p.ghost = true;
-  const props = ownedBy(g, p.id);
-  for (const t of props) {
-    if (creditor != null && g.cfg.bankruptToCreditor) g.owner[t.i] = creditor.id;
-    else g.owner[t.i] = -1;
+  say(g, `${nm(p)} elendi`); banner(g, '☠️', `${nm(p)} elendi`, 'bad'); fx(g, { k: 'out', p: p.id });
+  p.alive = false; p.ghost = true; p.debt = 0;
+  for (const t of ownedBy(g, p.id)) {
+    g.owner[t.i] = (creditor && g.cfg.bankruptToCreditor) ? creditor.id : -1;
     g.houses += g.level[t.i]; g.level[t.i] = 0;
   }
   if (creditor && p.cash > 0) creditor.cash += p.cash;
   p.cash = 0;
   checkEnd(g);
 }
-function pay(g, p, amt, to) { // to: oyuncu ya da null (banka)
+function pay(g, p, amt, to, why) { // to: oyuncu ya da null (banka)
+  amt = Math.round(amt);
   if (p.cash < amt && !raise(g, p, amt)) {
-    if (to) to.cash += Math.max(p.cash, 0);
+    const give = Math.max(p.cash, 0);
+    if (to) to.cash += give;
+    if (give) { fx(g, { k: 'm', p: p.id, amt: -give, w: why }); if (to) fx(g, { k: 'm', p: to.id, amt: give, w: why }); }
     p.cash = 0; bankrupt(g, p, to); return false;
   }
-  p.cash -= amt; if (to) to.cash += amt; return true;
+  p.cash -= amt; if (to) to.cash += amt;
+  if (amt) { fx(g, { k: 'm', p: p.id, amt: -amt, w: why }); if (to) fx(g, { k: 'm', p: to.id, amt, w: why }); }
+  return true;
 }
+const gain = (g, p, amt, why) => { p.cash += amt; fx(g, { k: 'm', p: p.id, amt, w: why }); };
 
 // ---- Bot karar fonksiyonları ----
+const reserve = g => Math.round(150 * (1 - 0.6 * g.cfg.botAggro));
 const RESERVE = 150;
 function botValue(g, p, t) { // mülk için azami teklif
-  let v = t.price * 0.95;
+  const a = g.cfg.botAggro; let v;
   if (t.type === 'prop') {
-    const c = countGroup(g, p.id, t.g);
-    if (c === 2) v = t.price * 1.6; else if (c === 1) v = t.price * 1.1;
-    else if (GROUP_TILES[t.g].some(i => g.owner[i] !== -1 && g.owner[i] !== p.id)) v = t.price * 0.8;
-  } else v = t.price * (0.9 + 0.1 * STATIONS.filter(i => g.owner[i] === p.id).length);
+    const c = countGroup(g, p.id, t.g), size = GROUP_TILES[t.g].length;
+    if (c === size - 1) v = t.price * (1.5 + 0.5 * a); else if (c === 1) v = t.price * (1.05 + 0.15 * a);
+    else if (GROUP_TILES[t.g].some(i => g.owner[i] !== -1 && g.owner[i] !== p.id)) v = t.price * (0.7 + 0.2 * a);
+    else v = t.price * (0.9 + 0.2 * a);
+  } else v = t.price * (0.85 + 0.1 * STATIONS.filter(i => g.owner[i] === p.id).length + 0.15 * a);
   return Math.floor(v);
 }
 function botBuyWants(g, p, t) {
-  if (p.cash - t.price < RESERVE) {
-    if (!(t.type === 'prop' && countGroup(g, p.id, t.g) === 2 && p.cash >= t.price)) return false;
+  if (!canOwn(g, p.id, t)) return false;
+  if (p.cash - t.price < reserve(g)) {
+    const size = t.type === 'prop' ? GROUP_TILES[t.g].length : 0;
+    if (!(t.type === 'prop' && countGroup(g, p.id, t.g) === size - 1 && p.cash >= t.price)) return false;
   }
   return true;
 }
-function runAuction(g, t) {
-  const bids = g.players.filter(x => x.alive).map(x => ({ p: x, b: Math.min(botValue(g, x, t), x.cash - 20) })).filter(x => x.b >= 10);
+function runAuction(g, t) { // simülasyon: bot teklifleri
+  const bids = alive(g).filter(x => canOwn(g, x.id, t)).map(x => ({ p: x, b: Math.min(botValue(g, x, t), x.cash - 20) })).filter(x => x.b >= 10);
   if (!bids.length) return;
   bids.sort((a, b) => b.b - a.b || g.rand() - 0.5);
   const price = Math.max(10, Math.min(bids[0].b, (bids[1] ? bids[1].b + 10 : 10)));
   bids[0].p.cash -= price; g.owner[t.i] = bids[0].p.id;
+}
+function startAuction(g, t) { // canlı oyun: gizli teklif
+  g.pending = { type: 'auction', tile: t.i, bids: {} };
+  for (const x of alive(g)) if (!canOwn(g, x.id, t)) g.pending.bids[x.id] = 0;
 }
 function botBuild(g, p) {
   let progress = true;
@@ -157,11 +214,12 @@ function botBuild(g, p) {
     progress = false;
     for (const grp of Object.keys(GROUPS)) {
       if (!hasGroup(g, p.id, grp)) continue;
-      const tiles = GROUP_TILES[grp].map(i => BOARD[i]).sort((a, b) => g.level[a.i] - g.level[b.i]);
-      const t = tiles[0];
-      if (g.level[t.i] >= 5 || g.houses <= 0 || p.cash - t.houseCost < RESERVE) continue;
-      g.level[t.i]++; g.houses--; p.cash -= t.houseCost; progress = true;
-      if (g.houses <= 0 && g.cfg.houseStock < 1e6 && g.cfg.finalRound !== Infinity) g.final = true;
+      if (g.cfg.buildPerTurn && p.built >= g.cfg.buildPerTurn) return;
+      const t = GROUP_TILES[grp].map(i => BOARD[i]).sort((a, b) => g.level[a.i] - g.level[b.i])[0];
+      if (g.level[t.i] >= 5 || g.houses <= 0 || p.cash - t.houseCost < reserve(g)) continue;
+      g.level[t.i]++; g.houses--; p.cash -= t.houseCost; p.built++; progress = true;
+      fx(g, { k: 'b', tile: t.i }); fx(g, { k: 'm', p: p.id, amt: -t.houseCost, w: 'build' });
+      if (g.houses <= 0 && !g.final && g.cfg.finalRound !== Infinity) { g.final = true; say(g, 'Ev stoğu bitti: FİNAL FAZI'); banner(g, '⏱️', 'Ev stoğu bitti: FİNAL FAZI (kiralar ×2)', 'warn'); }
     }
   }
 }
@@ -169,64 +227,86 @@ function botBuild(g, p) {
 // ---- Hareket ----
 function moveTo(g, p, pos, passGo = true) {
   const old = p.pos; p.pos = ((pos % 32) + 32) % 32;
-  if (passGo && p.pos < old || (passGo && p.pos === 0 && old !== 0)) passedGo(g, p);
+  if (passGo && (p.pos < old || (p.pos === 0 && old !== 0))) passedGo(g, p);
 }
 function passedGo(g, p) {
-  p.cash += g.cfg.salary; say(g, `${nm(p)} Başlangıç'tan geçti +${g.cfg.salary}₺`);
-  if (!p.lapped) { p.lapped = true; if (g.players.filter(x => x.alive).every(x => x.lapped)) g.open = true; }
+  gain(g, p, g.cfg.salary, 'salary'); say(g, `${nm(p)} Başlangıç'tan geçti +${g.cfg.salary}₺`);
+  if (!p.lapped) { p.lapped = true; if (alive(g).every(x => x.lapped)) { g.open = true; banner(g, '🔓', 'Herkes 1 tur attı: satın alma açıldı!', 'ok'); } }
   if (g.cfg.underdogBonus > 0 && g.open) {
-    const alive = g.players.filter(x => x.alive);
-    const low = alive.reduce((m, x) => netWorth(g, x) < netWorth(g, m) ? x : m);
-    if (low.id === p.id && alive.length > 2) { const b = Math.round(g.cfg.salary * g.cfg.underdogBonus); p.cash += b; say(g, `${nm(p)} geri dönüş bonusu +${b}₺`); }
+    const al = alive(g), low = al.reduce((m, x) => netWorth(g, x) < netWorth(g, m) ? x : m);
+    if (low.id === p.id && al.length > 2) { const b = Math.round(g.cfg.salary * g.cfg.underdogBonus); gain(g, p, b, 'bonus'); say(g, `${nm(p)} geri dönüş bonusu +${b}₺`); }
   }
 }
-function toJail(g, p) { p.pos = 8; p.jail = 1; }
+function toJail(g, p) { p.pos = 8; p.jail = 1; fx(g, { k: 'jail', p: p.id }); }
 
 function landOn(g, p, depth = 0) {
   const t = BOARD[p.pos];
   switch (t.type) {
     case 'prop': case 'station': {
+      if (t.type === 'prop') { // yol çalışması etkinliği
+        const rw = eventsOn(g, t.g).find(e => e.type === 'roadwork');
+        if (rw) { say(g, `🚧 ${nm(p)} yol çalışmasına denk geldi: 30₺`); if (!pay(g, p, 30, null, 'event')) return; }
+      }
       const o = g.owner[t.i];
       if (o === -1) {
         if (!g.open) return;
+        if (!canOwn(g, p.id, t)) {
+          say(g, `${nm(p)} erken oyun sınırı: ${tn(g, t.i)} alınamaz → açık artırma`);
+          if (g.cfg.auction) { if (g.interactive) startAuction(g, t); else runAuction(g, t); }
+          return;
+        }
         if (g.interactive) { g.pending = { type: 'buy', tile: t.i, who: p.id }; return; }
         if (botBuyWants(g, p, t)) { p.cash -= t.price; g.owner[t.i] = p.id; }
         else if (g.cfg.auction) runAuction(g, t);
-      } else if (o !== p.id) { const rt = rentOf(g, t); say(g, `${nm(p)} → ${nm(g.players[o])}: kira ${rt}₺`); pay(g, p, rt, g.players[o]); }
+      } else if (o !== p.id) {
+        const rt = rentOf(g, t), ow = g.players[o];
+        say(g, `${nm(p)} → ${nm(ow)}: ${tn(g, t.i)} kirası ${rt}₺`);
+        banner(g, '💸', `${tn(g, t.i)}: ${nm(p)} → ${nm(ow)} · ${rt}₺ kira`, 'rent');
+        g.stats[p.id].rentOut += rt; g.stats[o].rentIn += rt;
+        pay(g, p, rt, ow, 'rent');
+      }
       return;
     }
-    case 'tax': { const a = 100; say(g, `${nm(p)} vergi ödedi: ${a}₺`); if (g.cfg.jackpot) g.parking += a; pay(g, p, a, null); return; }
-    case 'park': if (g.cfg.jackpot && g.parking) { p.cash += g.parking; g.parking = 0; } return;
-    case 'gotojail': say(g, `${nm(p)} hapse girdi`); toJail(g, p); return;
+    case 'tax': { const a = 100; say(g, `${nm(p)} vergi ödedi: ${a}₺`); if (g.cfg.jackpot) g.parking += a; pay(g, p, a, null, 'tax'); return; }
+    case 'park': if (g.cfg.jackpot && g.parking) { gain(g, p, g.parking, 'park'); g.parking = 0; } return;
+    case 'gotojail': say(g, `${nm(p)} hapse girdi`); banner(g, '👮', `${nm(p)} hapse girdi`, 'warn'); toJail(g, p); return;
     case 'ch': {
       if (!g.deck.length) g.deck = shuffle(DECK.slice(), g.rand);
-      const c = g.deck.pop(), alive = g.players.filter(x => x.alive);
+      const c = g.deck.pop(), al = alive(g);
       const CT = { cash: c.v >= 0 ? `+${c.v}₺ kazandı` : `${-c.v}₺ ödedi`, go: 'Başlangıç\'a gitti', jail: 'hapse girdi', back3: '3 kare geri gitti',
         poorest: `en düşük net değerli oyuncu +${c.v}₺ aldı`, richest: `en zengin oyuncu ${c.v}₺ ödedi`, payall: `herkese ${c.v}₺ ödedi`, collectall: `herkesten ${c.v}₺ aldı` };
-      say(g, `Şans (${nm(p)}): ${CT[c.t]}`);
-      if (c.t === 'cash') { if (c.v >= 0) p.cash += c.v; else pay(g, p, -c.v, null); }
-      else if (c.t === 'go') { moveTo(g, p, 0); }
+      say(g, `Şans (${nm(p)}): ${CT[c.t]}`); banner(g, '❓', `Şans: ${nm(p)} ${CT[c.t]}`, 'card');
+      if (c.t === 'cash') { if (c.v >= 0) gain(g, p, c.v, 'card'); else pay(g, p, -c.v, null, 'card'); }
+      else if (c.t === 'go') moveTo(g, p, 0);
       else if (c.t === 'jail') toJail(g, p);
       else if (c.t === 'back3') { p.pos = (p.pos + 29) % 32; if (depth < 2) landOn(g, p, depth + 1); }
-      else if (c.t === 'poorest') { const low = alive.reduce((m, x) => netWorth(g, x) < netWorth(g, m) ? x : m); low.cash += c.v; }
-      else if (c.t === 'richest') { const hi = alive.reduce((m, x) => netWorth(g, x) > netWorth(g, m) ? x : m); pay(g, hi, c.v, null); }
-      else if (c.t === 'payall') { for (const x of alive) if (x !== p && p.alive) pay(g, p, c.v, x); }
-      else if (c.t === 'collectall') { for (const x of alive) if (x !== p && x.alive && p.alive) pay(g, x, c.v, p); }
+      else if (c.t === 'poorest') { const low = al.reduce((m, x) => netWorth(g, x) < netWorth(g, m) ? x : m); gain(g, low, c.v, 'card'); }
+      else if (c.t === 'richest') { const hi = al.reduce((m, x) => netWorth(g, x) > netWorth(g, m) ? x : m); pay(g, hi, c.v, null, 'card'); }
+      else if (c.t === 'payall') { for (const x of al) if (x !== p && p.alive) pay(g, p, c.v, x, 'card'); }
+      else if (c.t === 'collectall') { for (const x of al) if (x !== p && x.alive && p.alive) pay(g, x, c.v, p, 'card'); }
       return;
     }
   }
 }
 
-function takeTurn(g, p) {
-  if (g.cfg.maintenance && g.open) { const n = ownedBy(g, p.id).length; if (n && !pay(g, p, n * g.cfg.maintenance, null)) return; }
+// Tur başı: bakım + kredi faizi. false dönerse oyuncu elendi.
+function startOfTurn(g, p) {
+  p.built = 0;
+  if (g.open) { const m = maintOf(g, p); if (m && !pay(g, p, m, null, 'maint')) return false; }
+  if (p.debt > 0) { const i = Math.ceil(p.debt * g.cfg.loanRate / 100); say(g, `${nm(p)} kredi faizi: ${i}₺ (borç ${p.debt}₺)`); if (!pay(g, p, i, null, 'interest')) return false; }
+  return p.alive;
+}
+
+function takeTurn(g, p) { // simülasyon botu
+  if (!startOfTurn(g, p)) return;
+  if (p.debt && p.cash > p.debt + 250) { const r = Math.min(p.debt, p.cash - 200); p.cash -= r; p.debt -= r; }
   botBuild(g, p);
   let doubles = 0;
   for (;;) {
-    const d1 = 1 + Math.floor(g.rand() * 6), d2 = 1 + Math.floor(g.rand() * 6);
-    const dbl = d1 === d2;
+    const d1 = 1 + Math.floor(g.rand() * 6), d2 = 1 + Math.floor(g.rand() * 6), dbl = d1 === d2;
     if (p.jail) {
       if (dbl) p.jail = 0;
-      else if (p.jail >= 3) { if (!pay(g, p, 50, null)) return; p.jail = 0; }
+      else if (p.jail >= 3) { if (!pay(g, p, 50, null, 'jail')) return; p.jail = 0; }
       else { p.jail++; return; }
     }
     if (dbl) doubles++; else doubles = 0;
@@ -239,29 +319,44 @@ function takeTurn(g, p) {
 }
 
 function checkEnd(g) {
-  const alive = g.players.filter(x => x.alive);
-  if (alive.length === 1 && !g.over) { g.over = true; g.winner = alive[0].id; g.endReason = 'last'; }
+  const al = alive(g);
+  if (al.length === 1 && !g.over) { g.over = true; g.winner = al[0].id; g.endReason = 'last'; }
+}
+
+function spawnEvent(g) {
+  const busy = new Set(g.events.map(e => e.group)), free = Object.keys(GROUPS).filter(x => !busy.has(x));
+  if (!free.length || g.events.length >= 2) return;
+  const grp = free[Math.floor(g.rand() * free.length)], ev = EVENTS[Math.floor(g.rand() * EVENTS.length)];
+  g.events.push({ group: grp, type: ev.type, until: g.round + 1 });
+  say(g, `${ev.icon} ${glabel(g, grp)}: ${ev.text} (2 tur)`); banner(g, ev.icon, `${glabel(g, grp)} — ${ev.text} (2 tur)`, 'event');
+  fx(g, { k: 'ev', group: grp });
 }
 
 function endRound(g) {
-  if (g.round === 8) { // snowball ölçümü
-    const alive = g.players.filter(x => x.alive);
-    g.leaderAt8 = alive.reduce((m, x) => netWorth(g, x) > netWorth(g, m) ? x : m).id;
+  const al0 = alive(g);
+  const nws = g.players.map(p => Math.round(netWorth(g, p)));
+  g.hist.push(nws);
+  { const order = al0.map(p => p.id).sort((a, b) => nws[b] - nws[a]); order.forEach((id, k) => { if (k + 1 > g.stats[id].worst) g.stats[id].worst = k + 1; }); }
+  if (g.round === 8) g.leaderAt8 = al0.reduce((m, x) => netWorth(g, x) > netWorth(g, m) ? x : m).id;
+  const c = g.cfg;
+  if (c.wealthTaxEvery && g.round % c.wealthTaxEvery === 0 && al0.length > 2) { // servet vergisi
+    const hi = al0.reduce((m, x) => netWorth(g, x) > netWorth(g, m) ? x : m), tax = Math.round(netWorth(g, hi) * c.wealthTaxPct / 100);
+    if (tax > 0) { say(g, `🏛️ Servet vergisi: ${nm(hi)} %${c.wealthTaxPct} = ${tax}₺ ödedi`); banner(g, '🏛️', `Servet vergisi: ${nm(hi)} ${tax}₺ ödedi`, 'warn'); pay(g, hi, tax, null, 'wealth'); }
   }
-  const fr = (g.cfg.finalRoundByN && g.cfg.finalRoundByN[g.n]) || g.cfg.finalRound;
-  if (!g.final && g.round >= fr) g.final = true;
-  if (g.final) {
-    const alive = g.players.filter(x => x.alive);
-    if (alive.length > 1) {
-      const low = alive.reduce((m, x) => netWorth(g, x) < netWorth(g, m) ? x : m);
-      say(g, 'Final Fazı: en düşük net değer elendi');
-      bankrupt(g, low, null); // elenen mülkleri bankaya döner
-    }
+  if (c.underdogEvery && g.round % c.underdogEvery === 0 && alive(g).length > 2) { // periyodik geri dönüş desteği
+    const low = alive(g).reduce((m, x) => netWorth(g, x) < netWorth(g, m) ? x : m);
+    gain(g, low, c.underdogAmount, 'bonus'); say(g, `📈 Destek: ${nm(low)} +${c.underdogAmount}₺ (en düşük net değer)`); banner(g, '📈', `Geri dönüş desteği: ${nm(low)} +${c.underdogAmount}₺`, 'ok');
+  }
+  if (!g.final && g.round >= finalRoundFor(c, g.n)) { g.final = true; say(g, 'FİNAL FAZI başladı'); banner(g, '⏱️', 'FİNAL FAZI: kiralar ×2, her tur en düşük net değer elenir', 'warn'); }
+  if (g.final && !g.over) {
+    const al = alive(g);
+    if (al.length > 1) { const low = al.reduce((m, x) => netWorth(g, x) < netWorth(g, m) ? x : m); say(g, 'Final Fazı: en düşük net değer elendi'); bankrupt(g, low, null); }
   }
   g.round++;
-  if (!g.over && g.round > g.cfg.roundCap) {
-    const alive = g.players.filter(x => x.alive);
-    g.winner = alive.reduce((m, x) => netWorth(g, x) > netWorth(g, m) ? x : m).id;
+  g.events = g.events.filter(e => e.until >= g.round);
+  if (!g.over && c.eventEvery && g.round > 1 && g.round % c.eventEvery === 0) spawnEvent(g);
+  if (!g.over && g.round > c.roundCap) {
+    g.winner = alive(g).reduce((m, x) => netWorth(g, x) > netWorth(g, m) ? x : m).id;
     g.over = true; g.endReason = 'cap';
   }
 }
@@ -279,5 +374,6 @@ function playGame(n, cfg, seed) {
   return g;
 }
 
-module.exports = { ARENA, CLASSIC, BOARD, GROUPS, GROUP_TILES, STATIONS, playGame, newGame, netWorth, ownedBy, hasGroup, countGroup, rentOf,
-  moveTo, landOn, pay, endRound, botValue, botBuyWants, toJail, nm, say, RESERVE };
+module.exports = { ARENA, CLASSIC, BOARD, GROUPS, GROUP_TILES, STATIONS, EVENTS, playGame, newGame, netWorth, ownedBy, hasGroup, countGroup, rentOf,
+  moveTo, landOn, pay, gain, fx, banner, endRound, botValue, botBuyWants, botBuild, toJail, nm, say, tn, glabel, RESERVE, reserve, canOwn, maintOf, startOfTurn, startAuction,
+  finalRoundFor, alive };

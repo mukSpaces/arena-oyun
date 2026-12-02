@@ -1,15 +1,15 @@
 # Arena
 
-Telefonlarda oynanan, adil sıralı, garantili biten emlak oyunu (2–6 oyuncu).
+Telefonlarda oynanan, adil sıralı, garantili biten emlak oyunu (2–6 oyuncu, bot desteği), Adana mahalleleriyle.
 
 ## Çalıştırma
     node server.js          # PORT=3000 (bağımlılık yok, Node 18+)
-Telefonlardan `http://<bilgisayar-IP>:3000` (aynı Wi-Fi) ya da barındırma servisine yükle (`npm start`).
-Oda aç → kodu/linki paylaş → herkes katılınca "Oyunu başlat".
+Oda aç → kodu/linki paylaş → lobide oyun ayarlarını seç → "Oyunu başlat".
 
 ## Dosyalar
-- engine.js: kural motoru + denge simülasyonu için bot mantığı
-- game.js: sıra akışı, zamanlayıcı, açık artırma, takas, inşaat
-- server.js: HTTP + SSE (anlık durum) + POST eylemler, odalar bellekte
-- public/: mobil PWA arayüzü
-- final.js / tune.js / sim.js: denge simülasyonları, fuzz.js: kararlılık testi
+- engine.js: kural motoru (simülasyon + canlı oyun aynı kurallar)
+- game.js: sıra akışı, zamanlayıcı, açık artırma, takas, kredi, bot zekası
+- server.js: HTTP + SSE + POST, odalar bellekte, ayar doğrulama
+- public/: mobil PWA (app.js, sheets.js, sfx.js, style.css)
+- final.js / tune.js: denge simülasyonları, fuzz.js: kararlılık testi
+- build.js: tek dosyalık paket (dist/arena-tek.js)

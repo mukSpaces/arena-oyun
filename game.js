@@ -1,9 +1,9 @@
 'use strict';
-// Etkileşimli oyun denetleyicisi: sıra akışı, zamanlayıcılar, açık artırma, takas, inşaat.
+// Etkileşimli oyun denetleyicisi: sıra akışı, zamanlayıcılar, açık artırma, takas, kredi, inşaat, bot davranışı.
 const E = require('./engine');
 const { BOARD, GROUP_TILES } = E;
 
-// Adana mahalleleri. Nüfusa göre fiyat: en kalabalık mahalleler en pahalı grupta (F), en az kalabalık E→A.
+// Adana mahalleleri. Nüfusa göre fiyat: en kalabalık mahalleler en pahalı grupta (F).
 // Kaynaklı sıra (haber/TÜİK ADNKS): Yeşilyurt 67.491 > Toros 62.130 > Huzurevleri 60.590 > Gülbahçesi 49.397 > Yurt 44.250 > Güzelyalı 42.399 > Gürselpaşa 38.622.
 // Diğer 10 mahallenin nüfus sırası DOĞRULANMADI; yaklaşık yerleşim, düzenlemek için bu listeyi değiştir.
 const NAMES = ['Başlangıç', '19 Mayıs', 'Akdam', 'Şans', 'Metro', 'Tepebağ', 'Şans', 'Beyazevler', 'Hapis',
@@ -12,15 +12,20 @@ const NAMES = ['Başlangıç', '19 Mayıs', 'Akdam', 'Şans', 'Metro', 'Tepebağ
   'Gülbahçesi', 'Vergi', 'Huzurevleri', 'Havalimanı', 'Toros', 'Şans', 'Yeşilyurt'];
 const COLORS = ['#e5484d', '#3b82f6', '#22a05b', '#f5a400', '#8b5cf6', '#ec6a1e'];
 const AVATARS = ['🦊', '🐼', '🐯', '🐸', '🦄', '🐙'];
-const T = { turn: 40000, auction: 20000, trade: 30000, botDelay: 1800 };
+const GROUP_LABEL = {};
+for (const [grp, tiles] of Object.entries(GROUP_TILES)) GROUP_LABEL[grp] = NAMES[tiles.slice().sort((a, b) => BOARD[b].price - BOARD[a].price)[0]] + ' bölgesi';
 
-function mkGame(names, seed) {
-  const g = E.newGame(names.length, E.ARENA, seed);
+function mkGame(names, seed, overrides, botFlags) {
+  const cfg = { ...E.ARENA, ...(overrides || {}) };
+  cfg.finalRoundByN = overrides && overrides.finalRound ? null : cfg.finalRoundByN;
+  const g = E.newGame(names.length, cfg, seed);
   g.interactive = true; g.logs = [];
-  g.say = m => { g.logs.push(m); if (g.logs.length > 60) g.logs.shift(); };
-  names.forEach((n, i) => { g.players[i].name = n; g.players[i].afk = 0; });
-  g.turn = 0; g.step = 'start'; g.doubles = 0; g.lastRoll = null; g.pending = null; g.trade = null; g.lastDbl = false;
-  g.finalAt = E.ARENA.finalRoundByN[names.length] || E.ARENA.finalRound;
+  g.say = m => { g.logs.push(m); if (g.logs.length > 80) g.logs.shift(); };
+  g.tileName = i => NAMES[i]; g.groupLabel = grp => GROUP_LABEL[grp];
+  g.T = { turn: cfg.turnSeconds * 1000, auction: 20000, trade: 30000, botDelay: 1800 };
+  names.forEach((n, i) => { g.players[i].name = n; g.players[i].afk = 0; g.players[i].isBot = !!(botFlags && botFlags[i]); g.players[i].lastProp = 0; });
+  g.turn = 0; g.step = 'start'; g.doubles = 0; g.lastRoll = null; g.rollId = 0; g.pending = null; g.trade = null; g.lastDbl = false;
+  g.finalAt = E.finalRoundFor(cfg, names.length);
   g.mark = Date.now();
   startTurn(g);
   return g;
@@ -32,11 +37,8 @@ function startTurn(g) {
   const p = cur(g);
   g.step = 'start'; g.doubles = 0; g.pending = null; g.lastDbl = false;
   g.say(`— ${p.name} sırası —`);
-  touch(g, T.turn);
-  if (g.cfg.maintenance && g.open) {
-    const n = E.ownedBy(g, p.id).length;
-    if (n) { E.pay(g, p, n * g.cfg.maintenance, null); if (!p.alive) advance(g); }
-  }
+  touch(g, g.T.turn);
+  if (!E.startOfTurn(g, p)) advance(g);
 }
 function advance(g) {
   if (g.over) return;
@@ -48,21 +50,17 @@ function advance(g) {
   }
   g.turn = idx; startTurn(g);
 }
-
 function afterLand(g) {
   const p = cur(g);
   if (g.over) return;
   if (!p.alive) return advance(g);
-  if (g.pending) { touch(g, g.pending.type === 'auction' ? T.auction : T.turn); return; }
+  if (g.pending) { touch(g, g.pending.type === 'auction' ? g.T.auction : g.T.turn); return; }
   if (g.lastDbl && !p.jail && g.doubles < 3) { g.step = 'start'; g.say(`${p.name} çift attı, tekrar atıyor`); }
   else g.step = 'rolled';
-  touch(g, T.turn);
+  touch(g, g.T.turn);
 }
-
-function move(g, p, sum) {
-  E.moveTo(g, p, p.pos + sum);
-  E.landOn(g, p);
-}
+const err = m => ({ ok: false, error: m });
+const myTurn = (g, p) => g.turn === p.id;
 
 // ---- Eylemler ----
 function act(g, pid, a) {
@@ -72,69 +70,86 @@ function act(g, pid, a) {
   const fn = ACTIONS[a.type]; if (!fn) return err('Bilinmeyen eylem');
   return fn(g, p, a) || { ok: true };
 }
-const err = m => ({ ok: false, error: m });
-const myTurn = (g, p) => g.turn === p.id;
 
 const ACTIONS = {
   roll(g, p) {
     if (!myTurn(g, p) || g.step !== 'start' || g.pending) return err('Şimdi zar atamazsın');
     const d1 = 1 + Math.floor(g.rand() * 6), d2 = 1 + Math.floor(g.rand() * 6), dbl = d1 === d2;
-    g.lastRoll = [d1, d2]; g.lastDbl = dbl;
+    g.lastRoll = [d1, d2]; g.rollId++; g.lastDbl = dbl;
     g.say(`${p.name} attı: ${d1}+${d2}`);
     if (p.jail) {
       if (dbl) { p.jail = 0; g.lastDbl = false; g.say(`${p.name} çift atıp hapisten çıktı`); }
-      else if (p.jail >= 3) { if (!E.pay(g, p, 50, null)) return afterLand(g); p.jail = 0; g.lastDbl = false; g.say(`${p.name} 50₺ ödeyip çıktı`); }
-      else { p.jail++; g.step = 'rolled'; touch(g, T.turn); return; }
+      else if (p.jail >= 3) { if (!E.pay(g, p, 50, null, 'jail')) return afterLand(g); p.jail = 0; g.lastDbl = false; g.say(`${p.name} 50₺ ödeyip çıktı`); }
+      else { p.jail++; g.step = 'rolled'; touch(g, g.T.turn); return; }
     } else if (dbl) {
       g.doubles++;
-      if (g.doubles === 3) { E.toJail(g, p); g.say(`${p.name} üç çift: hapis`); g.lastDbl = false; g.step = 'rolled'; touch(g, T.turn); return; }
+      if (g.doubles === 3) { E.toJail(g, p); g.say(`${p.name} üç çift: hapis`); E.banner(g, '👮', `${p.name} üç çift attı: hapis`, 'warn'); g.lastDbl = false; g.step = 'rolled'; touch(g, g.T.turn); return; }
     }
-    move(g, p, d1 + d2); afterLand(g);
+    E.moveTo(g, p, p.pos + d1 + d2); E.landOn(g, p); afterLand(g);
   },
   payjail(g, p) {
     if (!myTurn(g, p) || g.step !== 'start' || !p.jail) return err('Hapiste değilsin');
     if (p.cash < 50) return err('Yetersiz nakit');
-    p.cash -= 50; p.jail = 0; g.say(`${p.name} 50₺ ödeyip çıktı`);
+    p.cash -= 50; p.jail = 0; E.fx(g, { k: 'm', p: p.id, amt: -50, w: 'jail' }); g.say(`${p.name} 50₺ ödeyip çıktı`);
   },
   buy(g, p) {
     const pe = g.pending; if (!pe || pe.type !== 'buy' || pe.who !== p.id) return err('Satın alma yok');
     const t = BOARD[pe.tile];
-    if (p.cash < t.price) return err('Yetersiz nakit');
-    p.cash -= t.price; g.owner[t.i] = p.id; g.pending = null; g.say(`${p.name} ${NAMES[t.i]} aldı (${t.price}₺)`); afterLand(g);
+    if (p.cash < t.price) return err('Yetersiz nakit — bankadan kredi alabilirsin');
+    p.cash -= t.price; g.owner[t.i] = p.id; g.pending = null;
+    E.fx(g, { k: 'm', p: p.id, amt: -t.price, w: 'buy' }); E.fx(g, { k: 'buy', tile: t.i, p: p.id });
+    g.say(`${p.name} ${NAMES[t.i]} aldı (${t.price}₺)`); E.banner(g, '🏠', `${p.name} ${NAMES[t.i]} mahallesini aldı · ${t.price}₺`, 'ok'); afterLand(g);
   },
   pass(g, p) {
     const pe = g.pending; if (!pe || pe.type !== 'buy' || pe.who !== p.id) return err('Satın alma yok');
     g.say(`${p.name} ${NAMES[pe.tile]} almadı → açık artırma`);
-    g.pending = { type: 'auction', tile: pe.tile, bids: {} }; touch(g, T.auction);
+    E.banner(g, '🔨', `${NAMES[pe.tile]} açık artırmada!`, 'auction');
+    E.startAuction(g, BOARD[pe.tile]); touch(g, g.T.auction);
   },
   bid(g, p, a) {
     const pe = g.pending; if (!pe || pe.type !== 'auction') return err('Açık artırma yok');
+    if (pe.bids[p.id] !== undefined) return err('Teklifin zaten kilitli');
     const b = Math.floor(+a.amount || 0);
-    if (b < 0 || b > p.cash) return err('Geçersiz teklif');
+    if (b < 0 || b > p.cash) return err('Geçersiz teklif (nakdin yetmiyor)');
+    if (b > 0 && !E.canOwn(g, p.id, BOARD[pe.tile])) return err('Erken oyun sınırı: bu gruptan 3. mülkü alamazsın');
     pe.bids[p.id] = b;
-    if (g.players.filter(x => x.alive).every(x => pe.bids[x.id] !== undefined)) resolveAuction(g);
+    if (E.alive(g).every(x => pe.bids[x.id] !== undefined)) resolveAuction(g);
   },
   end(g, p) {
     if (!myTurn(g, p) || g.step !== 'rolled' || g.pending) return err('Turu şimdi bitiremezsin');
     advance(g);
   },
   build(g, p, a) {
-    if (!myTurn(g, p) || g.pending || g.step === undefined) return err('Şimdi inşa edemezsin');
+    if (!myTurn(g, p) || g.pending) return err('Şimdi inşa edemezsin');
     const t = BOARD[a.tile]; if (!t || t.type !== 'prop' || g.owner[t.i] !== p.id || !E.hasGroup(g, p.id, t.g)) return err('Grup tamamlanmadı');
+    if (g.cfg.buildPerTurn && p.built >= g.cfg.buildPerTurn) return err(`İnşaat izni: tur başına en fazla ${g.cfg.buildPerTurn}`);
     const lv = GROUP_TILES[t.g].map(i => g.level[i]);
     if (g.level[t.i] > Math.min(...lv) || g.level[t.i] >= 5) return err('Eşit dağıtım kuralı');
     if (g.houses <= 0) return err('Ev stoğu bitti');
     if (p.cash < t.houseCost) return err('Yetersiz nakit');
-    p.cash -= t.houseCost; g.level[t.i]++; g.houses--;
+    p.cash -= t.houseCost; g.level[t.i]++; g.houses--; p.built++;
+    E.fx(g, { k: 'm', p: p.id, amt: -t.houseCost, w: 'build' }); E.fx(g, { k: 'b', tile: t.i });
     g.say(`${p.name} ${NAMES[t.i]} geliştirdi (seviye ${g.level[t.i]})`);
-    if (g.houses <= 0 && !g.final) { g.final = true; g.say('Ev stoğu bitti: FİNAL FAZI başladı (kiralar x2)'); }
+    if (g.houses <= 0 && !g.final) { g.final = true; g.say('Ev stoğu bitti: FİNAL FAZI başladı (kiralar x2)'); E.banner(g, '⏱️', 'Ev stoğu bitti: FİNAL FAZI (kiralar ×2)', 'warn'); }
   },
   sell(g, p, a) {
     if (!myTurn(g, p) || g.pending) return err('Şimdi satamazsın');
     const t = BOARD[a.tile]; if (!t || t.type !== 'prop' || g.owner[t.i] !== p.id || g.level[t.i] <= 0) return err('Satılamaz');
     const lv = GROUP_TILES[t.g].map(i => g.level[i]);
     if (g.level[t.i] < Math.max(...lv)) return err('Eşit dağıtım kuralı');
-    g.level[t.i]--; g.houses++; p.cash += Math.floor(t.houseCost / 2);
+    g.level[t.i]--; g.houses++; E.gain(g, p, Math.floor(t.houseCost / 2), 'sell');
+  },
+  loan(g, p, a) {
+    if (!g.cfg.loans) return err('Kredi kapalı');
+    const amt = Math.floor(+a.amount || 0);
+    if (amt < 50 || amt % 50) return err('Kredi 50₺ katları');
+    if (p.debt + amt > g.cfg.maxDebt) return err(`En fazla ${g.cfg.maxDebt}₺ borçlanabilirsin`);
+    p.debt += amt; E.gain(g, p, amt, 'loan'); g.say(`${p.name} bankadan ${amt}₺ kredi aldı`); E.banner(g, '🏦', `${p.name} ${amt}₺ kredi aldı (faiz %${g.cfg.loanRate}/tur)`, 'warn');
+  },
+  repay(g, p, a) {
+    const amt = Math.min(Math.floor(+a.amount || 0), p.debt, p.cash);
+    if (amt <= 0) return err('Ödenecek borç/nakit yok');
+    p.cash -= amt; p.debt -= amt; E.fx(g, { k: 'm', p: p.id, amt: -amt, w: 'repay' }); g.say(`${p.name} ${amt}₺ borç ödedi`);
   },
   propose(g, p, a) {
     if (g.trade || g.pending) return err('Meşgul');
@@ -142,8 +157,8 @@ const ACTIONS = {
     const tr = { from: p.id, to: to.id, give: (a.give || []).map(Number), get: (a.get || []).map(Number), giveCash: Math.max(0, Math.floor(+a.giveCash || 0)), getCash: Math.max(0, Math.floor(+a.getCash || 0)) };
     const e = checkTrade(g, tr); if (e) return err(e);
     if (!tr.give.length && !tr.get.length && !tr.giveCash && !tr.getCash) return err('Boş teklif');
-    g.trade = tr; g.tradeDeadline = Date.now() + T.trade; g.tradeAt = Date.now();
-    g.say(`${p.name} → ${to.name}: takas teklifi`);
+    g.trade = tr; g.tradeDeadline = Date.now() + g.T.trade; g.tradeAt = Date.now();
+    g.say(`${p.name} → ${to.name}: takas teklifi`); E.banner(g, '🤝', `${p.name} → ${to.name}: takas teklifi`, 'trade');
   },
   accept(g, p) {
     const tr = g.trade; if (!tr || tr.to !== p.id) return err('Teklif yok');
@@ -152,41 +167,79 @@ const ACTIONS = {
     for (const i of tr.give) g.owner[i] = b.id;
     for (const i of tr.get) g.owner[i] = a.id;
     a.cash += tr.getCash - tr.giveCash; b.cash += tr.giveCash - tr.getCash;
-    g.say(`Takas: ${a.name} ↔ ${b.name} tamamlandı`); g.trade = null;
+    if (tr.giveCash) { E.fx(g, { k: 'm', p: a.id, amt: -tr.giveCash, w: 'trade' }); E.fx(g, { k: 'm', p: b.id, amt: tr.giveCash, w: 'trade' }); }
+    if (tr.getCash) { E.fx(g, { k: 'm', p: b.id, amt: -tr.getCash, w: 'trade' }); E.fx(g, { k: 'm', p: a.id, amt: tr.getCash, w: 'trade' }); }
+    g.say(`Takas: ${a.name} ↔ ${b.name} tamamlandı`); E.banner(g, '🤝', `Takas tamamlandı: ${a.name} ↔ ${b.name}`, 'ok'); g.trade = null;
   },
   decline(g, p) {
     const tr = g.trade; if (!tr || (tr.to !== p.id && tr.from !== p.id)) return err('Teklif yok');
-    g.say(`Takas reddedildi/iptal`); g.trade = null;
+    g.say('Takas reddedildi/iptal'); g.trade = null;
   },
 };
 
+function earlyViolation(g, pid, tiles) { // ilk N turda 3 arsalık gruptan 3. arsa
+  if (!g.cfg.earlyRounds || g.round > g.cfg.earlyRounds) return false;
+  const by = {}; for (const i of tiles) { const t = BOARD[i]; if (t.type === 'prop') by[t.g] = (by[t.g] || 0) + 1; }
+  return Object.entries(by).some(([grp, k]) => GROUP_TILES[grp].length >= 3 && E.countGroup(g, pid, grp) + k > 2);
+}
 function checkTrade(g, tr) {
   const a = g.players[tr.from], b = g.players[tr.to];
-  for (const i of tr.give) { const t = BOARD[i]; if (!t || g.owner[i] !== a.id) return 'Verilen mülk sana ait değil'; if (t.g && GROUP_TILES[t.g].some(j => g.level[j] > 0)) return 'Gelişmiş gruptaki mülk takas edilemez'; }
-  for (const i of tr.get) { const t = BOARD[i]; if (!t || g.owner[i] !== b.id) return 'İstenen mülk karşı tarafa ait değil'; if (t.g && GROUP_TILES[t.g].some(j => g.level[j] > 0)) return 'Gelişmiş gruptaki mülk takas edilemez'; }
+  const built = t => t.g && GROUP_TILES[t.g].some(j => g.level[j] > 0);
+  for (const i of tr.give) { const t = BOARD[i]; if (!t || !t.price || g.owner[i] !== a.id) return 'Verilen mülk sana ait değil'; if (built(t)) return 'Gelişmiş gruptaki mülk takas edilemez'; }
+  for (const i of tr.get) { const t = BOARD[i]; if (!t || !t.price || g.owner[i] !== b.id) return 'İstenen mülk karşı tarafa ait değil'; if (built(t)) return 'Gelişmiş gruptaki mülk takas edilemez'; }
   if (tr.giveCash > a.cash) return 'Yetersiz nakit'; if (tr.getCash > b.cash) return 'Karşı tarafın nakdi yetersiz';
+  if (earlyViolation(g, b.id, tr.give)) return 'Erken oyun sınırı: alıcı aynı gruptan 3. mülkü alamaz';
+  if (earlyViolation(g, a.id, tr.get)) return 'Erken oyun sınırı: aynı gruptan 3. mülkü alamazsın';
   return null;
 }
 
 function resolveAuction(g) {
   const pe = g.pending, t = BOARD[pe.tile];
-  const bids = Object.entries(pe.bids).map(([id, b]) => ({ id: +id, b })).filter(x => x.b > 0 && g.players[x.id].alive && x.b <= g.players[x.id].cash);
+  const bids = Object.entries(pe.bids).map(([id, b]) => ({ id: +id, b })).filter(x => x.b > 0 && g.players[x.id].alive && x.b <= g.players[x.id].cash && E.canOwn(g, x.id, t));
   g.pending = null;
-  if (!bids.length) g.say(`${NAMES[t.i]} için teklif yok, mülk bankada kaldı`);
+  if (!bids.length) { g.say(`${NAMES[t.i]} için teklif yok, mülk bankada kaldı`); E.banner(g, '🔨', `${NAMES[t.i]}: teklif yok, banka'da kaldı`); }
   else {
     bids.sort((x, y) => y.b - x.b || g.rand() - 0.5);
     const reserve = Math.floor(t.price / 2);
     const price = Math.max(Math.min(reserve, bids[0].b), Math.min(bids[0].b, (bids[1] ? bids[1].b + 10 : 0)));
     const w = g.players[bids[0].id]; w.cash -= price; g.owner[t.i] = w.id;
-    g.say(`${w.name} artırmayı kazandı: ${NAMES[t.i]} (${price}₺)`);
+    E.fx(g, { k: 'm', p: w.id, amt: -price, w: 'buy' }); E.fx(g, { k: 'buy', tile: t.i, p: w.id });
+    g.say(`${w.name} artırmayı kazandı: ${NAMES[t.i]} (${price}₺)`); E.banner(g, '🔨', `${w.name} artırmayı kazandı: ${NAMES[t.i]} · ${price}₺`, 'auction');
   }
   afterLand(g);
 }
 
-// ---- Zamanlayıcı / otomatik oynama ----
-function autopilot(g, p, connected) { // true ise bot gibi hamle yap
-  return !connected || p.afk >= 2;
+// ---- Bot takas zekası ----
+const sumPrice = ids => ids.reduce((s, i) => s + BOARD[i].price, 0);
+function completes(g, pid, tiles) { // bu mülkler eklenince tamamlanan gruplar
+  const out = new Set();
+  for (const i of tiles) { const t = BOARD[i]; if (t.type === 'prop' && GROUP_TILES[t.g].every(j => g.owner[j] === pid || tiles.includes(j))) out.add(t.g); }
+  return [...out];
 }
+function tradeNet(g, pid, tr) { // pid açısından net kazanç (liste değeri)
+  const mine = pid === tr.from, gets = mine ? tr.get : tr.give, gives = mine ? tr.give : tr.get, other = mine ? tr.to : tr.from;
+  const cashGet = mine ? tr.getCash : tr.giveCash, cashGive = mine ? tr.giveCash : tr.getCash;
+  const gv = sumPrice(gets) + completes(g, pid, gets).reduce((s, grp) => s + 0.6 * sumPrice(GROUP_TILES[grp]), 0) + 0.08 * gets.length * 100;
+  const cost = sumPrice(gives) + completes(g, other, gives).reduce((s, grp) => s + 0.6 * sumPrice(GROUP_TILES[grp]), 0);
+  return { net: gv + cashGet - cost - cashGive, base: cost + cashGive };
+}
+function botPropose(g, p) {
+  if (g.round < 3 || g.round - p.lastProp < 3 || g.rand() > 0.5) return;
+  for (const grp of Object.keys(E.GROUPS)) {
+    const tiles = GROUP_TILES[grp], size = tiles.length, mine = tiles.filter(i => g.owner[i] === p.id);
+    if (size < 2 || mine.length !== size - 1) continue;
+    const need = tiles.find(i => g.owner[i] !== p.id); const o = g.owner[need];
+    if (o < 0 || !g.players[o].alive || g.players[o].isBot === undefined) continue;
+    const offer = Math.round(BOARD[need].price * (1.3 + 0.4 * g.cfg.botAggro) / 10) * 10;
+    if (p.cash < offer + E.reserve(g)) continue;
+    p.lastProp = g.round;
+    const r = ACTIONS.propose(g, p, { to: o, give: [], get: [need], giveCash: offer, getCash: 0 });
+    if (!r) return;
+  }
+}
+
+// ---- Zamanlayıcı / otomatik oynama ----
+const autopilot = (g, p, connected) => p.isBot || !connected || p.afk >= 2;
 function tick(g, isConn) {
   if (g.over) return false;
   const now = Date.now(); let changed = false;
@@ -195,26 +248,35 @@ function tick(g, isConn) {
   const p = cur(g), auto = autopilot(g, p, isConn(p.id));
   const pe = g.pending;
   if (pe && pe.type === 'auction') {
-    for (const x of g.players) if (x.alive && pe.bids[x.id] === undefined && (autopilot(g, x, isConn(x.id)) ? botReady(T.botDelay) : now > g.deadline)) {
-      if (!autopilot(g, x, isConn(x.id))) x.afk++;
-      pe.bids[x.id] = autopilot(g, x, isConn(x.id)) ? Math.max(0, Math.min(E.botValue(g, x, BOARD[pe.tile]), x.cash - 20)) : 0; changed = true;
+    for (const x of g.players) if (x.alive && pe.bids[x.id] === undefined) {
+      const ap = autopilot(g, x, isConn(x.id));
+      if (ap ? botReady(g.T.botDelay) : now > g.deadline) {
+        if (!ap) x.afk++;
+        pe.bids[x.id] = ap ? Math.max(0, Math.min(E.botValue(g, x, BOARD[pe.tile]), x.cash - 20)) : 0; changed = true;
+      }
     }
-    if (g.players.filter(x => x.alive).every(x => pe.bids[x.id] !== undefined)) { resolveAuction(g); changed = true; }
+    if (E.alive(g).every(x => pe.bids[x.id] !== undefined)) { resolveAuction(g); changed = true; }
     return changed;
   }
-  if (g.trade) { // bot/ayrılmış hedef teklifi kısa sürede reddeder
+  if (g.trade) { // bot/ayrılmış hedef teklifi değerlendirir
     const tp = g.players[g.trade.to];
-    if (autopilot(g, tp, isConn(tp.id)) && now - g.tradeAt > 1500) { g.say(`${tp.name} takas teklifini reddetti`); g.trade = null; changed = true; }
+    if (autopilot(g, tp, isConn(tp.id)) && now - g.tradeAt > 1500) {
+      const { net, base } = tradeNet(g, tp.id, g.trade);
+      if (net >= 0.08 * base && net > 0) act(g, tp.id, { type: 'accept' }); else { g.say(`${tp.name} takas teklifini reddetti`); g.trade = null; }
+      changed = true;
+    }
     return changed;
   }
   const expired = now > g.deadline;
-  if (!(auto ? botReady(T.botDelay) : expired)) return changed;
+  if (!(auto ? botReady(g.T.botDelay) : expired)) return changed;
   if (!auto) p.afk++;
   if (pe && pe.type === 'buy') {
     if (auto && E.botBuyWants(g, p, BOARD[pe.tile])) act(g, p.id, { type: 'buy' }); else act(g, p.id, { type: 'pass' });
   } else if (g.step === 'start') {
-    if (auto) { // basit bot: gelişim + zar
-      for (const grp of Object.keys(E.GROUPS)) if (E.hasGroup(g, p.id, grp)) for (let k = 0; k < 6 && p.cash >= E.RESERVE + 100; k++) act(g, p.id, { type: 'build', tile: GROUP_TILES[grp].slice().sort((a, b) => g.level[a] - g.level[b])[0] });
+    if (auto) {
+      if (p.debt && p.cash > p.debt + 250) act(g, p.id, { type: 'repay', amount: Math.min(p.debt, p.cash - 200) });
+      for (const grp of Object.keys(E.GROUPS)) if (E.hasGroup(g, p.id, grp)) for (let k = 0; k < 6 && p.cash >= E.reserve(g) + 100; k++) act(g, p.id, { type: 'build', tile: GROUP_TILES[grp].slice().sort((a, b) => g.level[a] - g.level[b])[0] });
+      if (p.isBot && !g.trade) { botPropose(g, p); if (g.trade) return true; }
     }
     act(g, p.id, { type: 'roll' });
   } else if (g.step === 'rolled') advance(g);
@@ -222,15 +284,33 @@ function tick(g, isConn) {
 }
 
 // ---- Görünüm ----
+const PUB = ['startCash', 'salary', 'lock', 'auction', 'underdogBonus', 'underdogEvery', 'underdogAmount', 'maintenance', 'maintMode', 'wealthTaxEvery', 'wealthTaxPct', 'eventEvery', 'earlyRounds', 'buildPerTurn', 'loans', 'loanRate', 'maxDebt', 'turnSeconds', 'houseStock'];
+const untilNext = (round, every) => every ? (Math.ceil((round + 0.0001) / every) * every - round) : null;
 function view(g, you, conn) {
-  return {
+  const nws = g.players.map(p => Math.round(E.netWorth(g, p)));
+  const players = g.players.map((p, i) => {
+    const groups = {}; for (const t of BOARD) if (g.owner[t.i] === i) { const k = t.g || 'S'; groups[k] = (groups[k] || 0) + 1; }
+    const propVal = BOARD.reduce((s, t) => s + (g.owner[t.i] === i ? t.price + (t.houseCost || 0) * g.level[t.i] * 0.5 : 0), 0);
+    return { id: i, name: p.name, color: COLORS[i], av: AVATARS[i], cash: p.cash, pos: p.pos, alive: p.alive, jail: p.jail, nw: nws[i], lapped: p.lapped,
+      online: conn(i), afk: p.afk >= 2, debt: p.debt, maint: p.alive && g.open ? E.maintOf(g, p) : 0, groups, propVal: Math.round(propVal) };
+  });
+  const v = {
     now: Date.now(), deadline: g.deadline, round: g.round, finalAt: g.finalAt, final: g.final, open: g.open, houses: g.houses,
     turn: g.turn, step: g.step, pending: g.pending && { ...g.pending, bids: g.pending.bids && Object.fromEntries(Object.keys(g.pending.bids).map(k => [k, true])) },
-    lastRoll: g.lastRoll, over: g.over, winner: g.winner, endReason: g.endReason, trade: g.trade, tradeDeadline: g.tradeDeadline, you,
-    owner: g.owner, level: g.level, log: g.logs.slice(-14),
-    board: BOARD.map(t => ({ i: t.i, type: t.type, g: t.g, price: t.price, houseCost: t.houseCost, rent: t.rent, name: NAMES[t.i] })),
-    players: g.players.map((p, i) => ({ id: i, name: p.name, color: COLORS[i], av: AVATARS[i], cash: p.cash, pos: p.pos, alive: p.alive, jail: p.jail, nw: Math.round(E.netWorth(g, p)), lapped: p.lapped, online: conn(i), afk: p.afk >= 2 })),
+    lastRoll: g.lastRoll, rollId: g.rollId, over: g.over, winner: g.winner, endReason: g.endReason, trade: g.trade, tradeDeadline: g.tradeDeadline, you,
+    owner: g.owner, level: g.level, log: g.logs.slice(-30), events: g.events, banner: g.banner, fx: g.fx, labels: GROUP_LABEL,
+    wealthIn: untilNext(g.round, g.cfg.wealthTaxEvery), eventIn: untilNext(g.round, g.cfg.eventEvery),
+    cfg: Object.fromEntries(PUB.map(k => [k, g.cfg[k]])),
+    board: BOARD.map(t => ({ i: t.i, type: t.type, g: t.g, price: t.price, houseCost: t.houseCost, rent: t.rent, name: NAMES[t.i] })), players,
   };
+  if (g.over) {
+    const order = players.map(p => p.id).sort((a, b) => nws[b] - nws[a]);
+    const top = (f) => g.stats.reduce((m, s, i) => f(s) > f(g.stats[m]) ? i : m, 0);
+    const w = g.winner, ws = g.stats[w];
+    v.result = { order, hist: g.hist, rank: nws, stats: g.stats.map((s, i) => ({ ...s, props: BOARD.filter(t => g.owner[t.i] === i).length })),
+      comeback: ws.worst > 1 ? { p: w, worst: ws.worst } : null, topCollector: top(s => s.rentIn), topPayer: top(s => s.rentOut) };
+  }
+  return v;
 }
 
-module.exports = { mkGame, act, tick, view, COLORS, AVATARS, NAMES };
+module.exports = { mkGame, act, tick, view, COLORS, AVATARS, NAMES, GROUP_LABEL };

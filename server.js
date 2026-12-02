@@ -2,10 +2,24 @@
 // Bağımlılıksız sunucu: statik dosyalar + SSE (anlık durum) + POST (eylemler). Oda durumu bellekte tutulur.
 const http = require('http'), fs = require('fs'), path = require('path'), crypto = require('crypto');
 const G = require('./game');
+const E = require('./engine');
 const PORT = process.env.PORT || 3000;
 const rooms = new Map();
-const MIME = { '.html': 'text/html; charset=utf-8', '.js': 'text/javascript', '.json': 'application/json', '.svg': 'image/svg+xml', '.css': 'text/css' };
+const MIME = { '.png': 'image/png', '.html': 'text/html; charset=utf-8', '.js': 'text/javascript', '.json': 'application/json', '.svg': 'image/svg+xml', '.css': 'text/css' };
 const BOTN = ['Ada', 'Can', 'Efe', 'Mira', 'Kaan', 'Deniz', 'Zeynep', 'Arda'];
+// Oda ayarları: [min, max, adım]. Sunucu her değeri doğrular, istemciye güvenmez.
+const SCHEMA = { startCash: [500, 5000, 50], salary: [0, 500, 10], maintenance: [0, 10, 1], wealthTaxEvery: [0, 12, 1], wealthTaxPct: [0, 15, 1],
+  eventEvery: [0, 8, 1], earlyRounds: [0, 15, 1], underdogEvery: [0, 10, 1], underdogAmount: [0, 300, 10], loanRate: [0, 30, 1], maxDebt: [0, 2000, 50],
+  turnSeconds: [15, 120, 5], buildPerTurn: [0, 6, 1], lengthMul: [0.5, 2, 0.1] };
+const BOOLS = ['auction', 'lock', 'loans'];
+function cleanSettings(o) {
+  const out = {};
+  for (const [k, [lo, hi, st]] of Object.entries(SCHEMA)) if (o[k] !== undefined) { const v = +o[k]; if (Number.isFinite(v)) out[k] = +Math.min(hi, Math.max(lo, Math.round(v / st) * st)).toFixed(2); }
+  for (const k of BOOLS) if (o[k] !== undefined) out[k] = !!o[k];
+  if (o.maintMode === 'flat' || o.maintMode === 'progressive') out.maintMode = o.maintMode;
+  return out;
+}
+const settingsOf = r => ({ ...Object.fromEntries([...Object.keys(SCHEMA), ...BOOLS, 'maintMode'].map(k => [k, E.ARENA[k]])), ...r.settings });
 const AWAY_MS = 12000; // bu süre ping gelmezse oyuncu "ayrıldı" sayılır, bot devralır
 
 const code = () => { const A = 'ABCDEFGHJKLMNPRSTUVYZ'; let c; do { c = Array.from({ length: 4 }, () => A[crypto.randomInt(A.length)]).join(''); } while (rooms.has(c)); return c; };
@@ -14,7 +28,7 @@ const clean = s => String(s || '').replace(/[<>&"']/g, '').trim().slice(0, 14);
 const here = m => !m.isBot && !m.left && Date.now() - m.seen < AWAY_MS; // gerçek oyuncu başında mı
 
 function lobbyView(r, you) {
-  return { lobby: true, code: r.code, you, host: r.members.indexOf(r.host), started: false,
+  return { lobby: true, code: r.code, you, host: r.members.indexOf(r.host), started: false, settings: settingsOf(r), schema: SCHEMA,
     players: r.members.map((m, i) => ({ id: m.id, name: m.name, color: G.COLORS[i], av: G.AVATARS[i], bot: !!m.isBot, online: m.isBot || here(m) })) };
 }
 function push(r) {
@@ -22,7 +36,7 @@ function push(r) {
   for (const m of r.members) {
     if (!m.conns.size) continue;
     let data;
-    if (r.g) { data = { ...G.view(r.g, m.id, conn), code: r.code }; data.players.forEach((p, i) => { p.bot = !!r.members[i].isBot; }); }
+    if (r.g) { data = { ...G.view(r.g, m.id, conn), code: r.code, host: r.members.indexOf(r.host) }; data.players.forEach((p, i) => { p.bot = !!r.members[i].isBot; }); }
     else data = lobbyView(r, m.id);
     const msg = `data: ${JSON.stringify(data)}\n\n`;
     for (const res of m.conns) res.write(msg);
@@ -45,7 +59,7 @@ const server = http.createServer(async (req, res) => {
     const b = await body(req);
     if (u.pathname === '/api/create') {
       const name = clean(b.name); if (!name) return json(res, { error: 'İsim gerekli' }, 400);
-      const r = { code: code(), members: [], g: null, last: Date.now(), host: null }; const m = newMember(r, name); r.members.push(m); r.host = m;
+      const r = { code: code(), members: [], g: null, last: Date.now(), host: null, settings: {} }; const m = newMember(r, name); r.members.push(m); r.host = m;
       rooms.set(r.code, r); return json(res, { code: r.code, token: m.token, id: 0 });
     }
     if (u.pathname === '/api/join') {
@@ -83,9 +97,17 @@ const server = http.createServer(async (req, res) => {
         const t = r.members[+b.id]; if (m !== r.host || r.g || !t || !t.isBot) return json(res, { error: 'Kaldırılamaz' }, 400);
         r.members.splice(+b.id, 1); r.members.forEach((x, i) => { x.id = i; }); push(r); return json(res, { ok: true });
       }
+      case '/api/settings':
+        if (m !== r.host || r.g) return json(res, { error: 'Yalnızca oda sahibi, oyun başlamadan' }, 400);
+        if (b.reset) r.settings = {}; r.settings = { ...r.settings, ...cleanSettings(b.settings || {}) }; push(r); return json(res, { ok: true });
       case '/api/start':
         if (m !== r.host || r.g || r.members.length < 2) return json(res, { error: 'Başlatılamaz (en az 2 oyuncu)' }, 400);
-        r.g = G.mkGame(r.members.map(x => x.name), crypto.randomInt(1e9)); push(r); return json(res, { ok: true });
+        r.g = G.mkGame(r.members.map(x => x.name), crypto.randomInt(1e9), r.settings, r.members.map(x => x.isBot)); push(r); return json(res, { ok: true });
+      case '/api/rematch': { // aynı odada yeniden oyna (ayrılmış oyuncular çıkarılır)
+        if (m !== r.host || !r.g || !r.g.over) return json(res, { error: 'Yalnızca oyun bitince, oda sahibi' }, 400);
+        r.members = r.members.filter(x => x.isBot || here(x)); r.members.forEach((x, i) => { x.id = i; x.left = false; });
+        r.g = null; push(r); return json(res, { ok: true });
+      }
       case '/api/act': {
         if (!r.g) return json(res, { error: 'Oyun başlamadı' }, 400);
         comeBack(r, m); const out = G.act(r.g, m.id, b.action || {}); push(r); return json(res, out);
@@ -102,7 +124,7 @@ const server = http.createServer(async (req, res) => {
     return;
   }
   const f = u.pathname === '/' ? '/index.html' : u.pathname;
-  if (global.__PUBLIC) { const d = global.__PUBLIC[f]; if (d === undefined) { res.writeHead(404); return res.end('yok'); } res.writeHead(200, { 'Content-Type': MIME[path.extname(f)] || 'text/plain', 'Cache-Control': 'no-cache' }); return res.end(d); }
+  if (global.__PUBLIC) { let d = global.__PUBLIC[f]; if (d === undefined) { res.writeHead(404); return res.end('yok'); } const png = d && d.b64; if (png) d = Buffer.from(d.b64, 'base64'); res.writeHead(200, { 'Content-Type': png ? 'image/png' : (MIME[path.extname(f)] || 'text/plain'), 'Cache-Control': 'no-cache' }); return res.end(d); }
   const fp = path.join(__dirname, 'public', path.normalize(f).replace(/^(\.\.[/\\])+/, ''));
   if (!fp.startsWith(path.join(__dirname, 'public'))) { res.writeHead(403); return res.end(); }
   fs.readFile(fp, (e, d) => { if (e) { res.writeHead(404); return res.end('yok'); } res.writeHead(200, { 'Content-Type': MIME[path.extname(fp)] || 'application/octet-stream', 'Cache-Control': 'no-cache' }); res.end(d); });
