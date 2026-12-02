@@ -8,7 +8,7 @@ let sess = null, S = null, es = null, tradeDraft = null, last = {}, tokEls = {},
 let gameBuilt = false, zoom = 1, lastFx = 0, lastRoll = -1, rollAnim = -1, moveHold = 0, lastBanner = 0, lastKey = '', bidVal = 0, bidTile = -1, lockedBid = null, resultShown = false, setOpen = false;
 try { sess = JSON.parse(localStorage.getItem('arena')); zoom = +localStorage.getItem('arena-zoom') || 1; } catch {}
 
-const APP_VERSION = '2.0.3';
+const APP_VERSION = '2.1.0';
 const api = async (path, body, ms = 20000) => {
   const ctl = typeof AbortController !== 'undefined' ? new AbortController() : null, to = setTimeout(() => ctl && ctl.abort(), ms);
   try { const r = await fetch('/api/' + path, { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ ...body, ...(sess || {}) }), signal: ctl ? ctl.signal : undefined }); return await r.json(); }
@@ -164,7 +164,7 @@ function updateGame() {
   if (S.open && me.maint) chips.push(`<span class="ch">🛠 Bakım ${money(me.maint)}/tur</span>`);
   if (S.cfg.wealthTaxEvery && S.wealthIn !== null) chips.push(`<span class="ch">🏛 Servet vergisi: ${S.wealthIn === 0 ? 'bu tur sonu' : S.wealthIn + ' tur'}</span>`);
   if (S.cfg.eventEvery && S.eventIn !== null) chips.push(`<span class="ch">🎉 Etkinlik: ${S.eventIn} tur</span>`);
-  for (const e of S.events) chips.push(`<span class="ch ev">${{ festival: '🎉', roadwork: '🚧', renewal: '🏗️' }[e.type]} ${esc(S.labels[e.group])} ${{ festival: '×1.5', roadwork: '−30₺', renewal: '×0.6' }[e.type]} (${e.until - S.round + 1} tur)</span>`);
+  for (const e of S.events) chips.push(`<span class="ch ev">${{ festival: '🎉', roadwork: '🚧', renewal: '🏗️', flood: '⛈️' }[e.type]} ${esc(S.labels[e.group])} ${{ festival: '×1.5', roadwork: '−30₺', renewal: '×0.6', flood: 'kira yok' }[e.type]} (${e.until - S.round + 1} tur)</span>`);
   setHTML('#top', `<div style="display:flex;justify-content:space-between;align-items:baseline"><b>Tur ${S.round}</b><span class="mu">${S.final ? '<span class="badge" style="font-size:11px">FİNAL FAZI</span> kiralar ×2' : `Final: tur ${S.finalAt} · ${Math.max(0, S.finalAt - S.round)} tur kaldı`}</span></div><div class="trk"><i style="transform:scaleX(${prog})"></i></div><div class="chips">${chips.join('')}</div>`);
   setHTML('#banner', S.banner ? `<div class="banner ${S.banner.tone}" data-id="${S.banner.id}"><span class="ic">${S.banner.icon}</span><span>${esc(S.banner.text)}</span></div>` : '');
   setHTML('#tiles', S.board.map(tileHTML).join(''));
@@ -181,10 +181,10 @@ function updateGame() {
   setHTML('#players', order.map((p, k) => { const tot = Math.max(1, p.cash + p.propVal);
     const gd = Object.entries(p.groups).map(([g, n]) => `<span style="background:${GC[g]}">${g === 'S' ? '🚇' : ''}${n}${g !== 'S' && n === gsz[g] ? '✓' : ''}</span>`).join('');
     return `<div class="pc ${p.id === S.you ? 'me' : ''} ${p.alive ? '' : 'dead'} ${p.id === S.turn && !S.over ? 'turn' : ''}" style="--c:${p.color}" data-id="${p.id}" onclick="playerSheet(${p.id})">${p.alive ? `<span class="rk">#${k + 1}</span>` : ''}
-    <span class="av" style="border-color:${p.color}">${p.av}</span><div class="mid"><div class="n">${esc(p.name)}${p.id === S.you ? ' (sen)' : ''}${p.id === S.turn && !S.over ? ' ▶' : ''}${p.jail ? ' 🔒' : ''}${p.bot ? ' 🤖' : !p.online ? ' 🤖<span class="mu">(ayrıldı)</span>' : p.afk ? ' 💤' : ''}${!p.alive ? ' · elendi' : ''}</div>
+    <span class="av" style="border-color:${p.color}">${p.av}</span><div class="mid"><div class="n">${esc(p.name)}${p.id === S.you ? ' (sen)' : ''}${p.id === S.turn && !S.over ? ' ▶' : ''}${p.jail ? ' 🔒' : ''}${p.shield ? ' 🛡️' : ''}${p.taxfree ? ' 📜' : ''}${p.bot ? ' 🤖' : !p.online ? ' 🤖<span class="mu">(ayrıldı)</span>' : p.afk ? ' 💤' : ''}${!p.alive ? ' · elendi' : ''}</div>
     <div class="mb"><i style="width:${100 * Math.max(0, p.cash) / tot}%;background:#3b82f6"></i><i style="width:${100 * p.propVal / tot}%;background:#22a05b"></i></div><div class="gd">${gd || '<span class="mu" style="background:none;color:var(--mu)">mülk yok</span>'}${p.debt ? `<span style="background:#e5484d">🏦${p.debt}</span>` : ''}</div></div>
     <div style="text-align:right"><b>${money(p.cash)}</b><div class="mu">💎 ${money(p.nw)}</div></div></div>`; }).join(''));
-  setHTML('#tools', `<button onclick="playerSheet(${S.you})">🏠<br><small>Mülklerim</small></button><button onclick="tradeSheet()" ${S.pending || S.trade || !me.alive ? 'disabled' : ''}>🤝<br><small>Takas</small></button><button onclick="bankSheet()" ${S.cfg.loans ? '' : 'disabled'}>🏦<br><small>Banka</small></button><button onclick="rulesSheet()">📖<br><small>Kurallar</small></button>`);
+  setHTML('#tools', `<button onclick="playerSheet(${S.you})">🏠<br><small>Mülklerim</small></button><button onclick="tradeSheet()" ${S.pending || S.trade || !me.alive ? 'disabled' : ''}>🤝<br><small>Takas</small></button><button onclick="bankSheet()" ${S.cfg.loans ? '' : 'disabled'}>🏦<br><small>Banka</small></button><button onclick="deckSheet()">🃏<br><small>Şans ${S.deck ? S.deck.remaining + '/' + S.deck.total : ''}</small></button><button onclick="rulesSheet()">📖<br><small>Kurallar</small></button>`);
   setHTML('#log', S.log.slice(-14).reverse().map(l => `<div>${fmtLog(l)}</div>`).join(''));
   ensureTokens(); tickBar();
 }
@@ -210,6 +210,11 @@ function actions(me, mine) {
     ${myN < 2 ? `<button style="width:100%;margin-top:6px" onclick="counterSheet()">✏️ Karşı teklif ver <span class="mu">(${myN}/2 hakkını kullandın)</span></button>` : '<div class="mu" style="margin-top:6px;text-align:center">Teklif hakkın bitti: kabul ya da reddet</div>'}</div>`; }
   if (tr) return tr.from === S.you ? `<div class="card"><div class="big">🤝 ${((tr.n && tr.n[S.you]) || 0) > 1 ? 'Karşı teklifin' : 'Teklifin'} ${esc(S.players[tr.to].name)} kişisine gitti <span class="mu">(${(tr.n && tr.n[S.you]) || 1}/2)</span></div>${tw}<div class="mu">Cevap bekleniyor…</div><button style="width:100%;margin-top:6px" onclick="act({type:'decline'})">İptal et</button></div>` : `<div class="card mu">${esc(S.players[tr.from].name)} ↔ ${esc(S.players[tr.to].name)} pazarlık yapıyor…</div>`;
   if (animating() && (pe || mine)) return `<div class="card mu" style="text-align:center">🚶 ${esc(S.players[S.turn].name)} ilerliyor…</div>`;
+  if (pe && pe.type === 'pick') { // Şans kartı hedef seçimi
+    const cd = S.deck.cards.find(c => c.id === pe.card);
+    if (pe.who === S.you) return `<div class="card"><div class="big">${cd.ic} ${esc(cd.name)}</div><div class="mu">${esc(cd.desc)}</div>${tw}<div class="mu" style="margin:6px 0">Hedefini seç:</div>${pe.options.map(o => `<button style="width:100%;margin:4px 0;text-align:left;border-left:8px solid ${GC[o.grp] || '#ccc'}" onclick="act({type:'pick',v:'${o.v}'})">${esc(o.label)}</button>`).join('')}</div>`;
+    return `<div class="card mu">${esc(S.players[pe.who].name)} ${cd.ic} ${esc(cd.name)} için hedef seçiyor…</div>`;
+  }
   if (pe && pe.type === 'buy') {
     const t = S.board[pe.tile], lack = me.cash < t.price;
     if (pe.who === S.you) return `<div class="card"><div class="pcard"><div class="band" style="background:${GC[t.g || 'S']}"></div><div style="flex:1"><div class="mu">SATIN ALMA</div><div class="t1">${esc(t.name)}</div><div class="mu">Kira ${money(t.rent[0])}${t.type === 'prop' ? ' · ev ' + money(t.houseCost) : ''}</div></div><div class="big" style="font-size:26px">${money(t.price)}</div></div>${tw}

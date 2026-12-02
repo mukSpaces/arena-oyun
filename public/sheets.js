@@ -14,7 +14,7 @@ function tileSheet(i) {
   let h = `<div style="display:flex;gap:12px;align-items:center"><div style="width:96px;flex:none">${lv ? bld(lv, 'hs-big').replace('<svg ', '<svg style="width:96px;filter:drop-shadow(0 4px 4px rgba(0,0,0,.25))" ') : `<svg viewBox="0 0 40 40" style="width:96px"><polygon points="6,28 20,35 34,28 20,21" fill="none" stroke="#b9c2d0" stroke-width="1.2" stroke-dasharray="3 2"/></svg>`}</div>
     <div style="flex:1"><h3 style="margin:0">${esc(t.name)}</h3>${t.g ? `<div class="mu"><span class="dot" style="background:${GC[t.g]}"></span> ${esc(S.labels[t.g])}</div>` : ''}
     ${isP ? `<div class="mu">Fiyat ${money(t.price)} · Sahip: ${o >= 0 ? `${S.players[o].av} ${esc(S.players[o].name)}` : 'banka'}</div>` : ''}</div></div>`;
-  for (const e of evs) h += `<div class="banner event" style="margin-top:8px">${{ festival: '🎉', roadwork: '🚧', renewal: '🏗️' }[e.type]} <span>${{ festival: 'Festival: kiralar ×1.5', roadwork: 'Yol çalışması: düşenler 30₺ öder', renewal: 'Kentsel dönüşüm: kiralar ×0.6' }[e.type]} (${e.until - S.round + 1} tur)</span></div>`;
+  for (const e of evs) h += `<div class="banner event" style="margin-top:8px">${{ festival: '🎉', roadwork: '🚧', renewal: '🏗️', flood: '⛈️' }[e.type]} <span>${{ festival: 'Festival: kiralar ×1.5', roadwork: 'Yol çalışması: düşenler 30₺ öder', renewal: 'Kentsel dönüşüm: kiralar ×0.6', flood: 'Sel: bu tur kira alınmaz' }[e.type]} (${e.until - S.round + 1} tur)</span></div>`;
   if (isP) {
     h += `<table style="margin-top:8px"><tr><th>Seviye</th><th>Kira</th></tr>`;
     h += t.type === 'prop' ? t.rent.map((r, k) => `<tr ${k === lv ? 'style="color:var(--acd);font-weight:800"' : ''}><td>${['Boş arsa', '1 kat', '2 kat', '3 kat', '4 kat', 'Otel'][k]}</td><td>${money(r)}${k === 0 ? ' <span class="mu">(grup tam ×2, 2/3 ×1.5)</span>' : ''}</td></tr>`).join('') : t.rent.map((r, k) => `<tr><td>${k + 1} istasyon</td><td>${money(r)}</td></tr>`).join('');
@@ -23,7 +23,7 @@ function tileSheet(i) {
       const can = S.turn === S.you && !S.pending;
       h += `<div class="row" style="margin-top:8px"><button class="ok" ${can ? '' : 'disabled'} onclick="act({type:'build',tile:${i}}).then(()=>tileSheet(${i}))">🔨 Kat ekle (${money(t.houseCost)})</button><button ${can ? '' : 'disabled'} onclick="act({type:'sell',tile:${i}}).then(()=>tileSheet(${i}))">Kat sat</button></div>${can ? '' : '<div class="mu">İnşaat yalnızca kendi sıranda.</div>'}`;
     }
-  } else h += `<div class="mu" style="margin-top:8px">${{ go: 'Her geçişte maaş. Geri dönüş bonusu en düşük net değerli oyuncuya.', jail: 'Çift at, 50₺ öde ya da 3 turda çık. Hapisteyken kira alırsın.', park: 'Hiçbir şey olmaz (jackpot yok).', gotojail: 'Hapse gidersin.', ch: 'Şans kartı: bazıları geride olana yardım eder.', tax: '100₺ vergi.' }[t.type] || ''}</div>`;
+  } else h += `<div class="mu" style="margin-top:8px">${{ go: 'Her geçişte maaş. Geri dönüş bonusu en düşük net değerli oyuncuya.', jail: 'Çift at, 50₺ öde ya da 3 turda çık. Hapisteyken kira alırsın.', park: 'Hiçbir şey olmaz (jackpot yok).', gotojail: 'Hapse gidersin.', ch: 'Şans kartı çekersin: para, saldırı, savunma ya da fırsat. Kalan kartları 🃏 Şans düğmesinden görebilirsin.', tax: '100₺ vergi.' }[t.type] || ''}</div>`;
   sheet(h);
 }
 
@@ -71,6 +71,12 @@ function togg(k, i) { const a = tradeDraft[k], x = a.indexOf(i); x >= 0 ? a.spli
 function tcash(k, d, max) { tradeDraft[k] = Math.max(0, Math.min(max, tradeDraft[k] + d)); SFX.click(); tradeSheet(); }
 async function sendTrade() { const d = tradeDraft; const r = await api('act', { action: { type: d.mode === 'counter' ? 'counter' : 'propose', to: d.to, give: d.give, get: d.get, giveCash: d.giveCash, getCash: d.getCash } }); if (r.error) toast(r.error); else closeSheet(); }
 
+function deckSheet() {
+  const d = S.deck, last = d.last && d.cards.find(c => c.id === d.last.id), order = [...d.cards].sort((a, b) => ((d.left[b.id] || 0) - (d.left[a.id] || 0)));
+  sheet(`<h3>🃏 Şans destesi</h3><div class="mu">Destede <b>${d.remaining}/${d.total}</b> kart kaldı${d.remaining === 0 ? ' · bir sonraki çekilişte yeniden karışır' : ''}. Çekilen kartlar deste bitince geri karışır, böylece kalan kartları sayabilirsin.</div>
+  ${last ? `<div class="banner event" style="margin-top:8px"><span class="ic">${last.ic}</span><span>Son çekilen: ${esc(last.name)} (${esc(S.players[d.last.by].name)})</span></div>` : ''}
+  ${order.map(c => { const n = d.left[c.id] || 0; return `<div class="pcard" style="opacity:${n ? 1 : .42}"><span style="font-size:26px">${c.ic}</span><div style="flex:1"><div class="t1" style="font-size:15px">${esc(c.name)}</div><div class="mu">${esc(c.desc)}</div></div><b style="font-size:13px;color:${n ? 'var(--ok)' : 'var(--mu)'}">${n ? 'destede' : 'çekildi'}</b></div>`; }).join('')}`);
+}
 function rulesSheet() {
   const c = S.cfg;
   sheet(`<h3>Kurallar</h3><div style="font-size:14px">
@@ -85,6 +91,7 @@ function rulesSheet() {
   ${c.buildPerTurn ? `<p>📜 <b>İnşaat izni:</b> turda en fazla ${c.buildPerTurn} kat ekleyebilirsin.</p>` : ''}
   ${c.loans ? `<p>🏦 <b>Kredi:</b> %${c.loanRate} faiz her kendi turunun başında, azami ${c.maxDebt}₺ borç.</p>` : ''}
   <p>⏱ <b>Final Fazı:</b> ev stoğu bitince ya da final turunda kiralar ×2, her tur sonunda en düşük net değerli elenir.</p>
+  <p>❓ <b>Şans kartları:</b> 20 kartlık deste (para, saldırı, savunma, fırsat, hareket). Deste bitince yeniden karışır; kalan kartlar 🃏 düğmesinde açıktır.</p>
   <p>🤖 <b>Bot devri:</b> çıkan ya da bağlantısı kopan oyuncunun yerine hemen bot oynar; dönünce kaldığı yerden devam eder.</p></div>`);
 }
 

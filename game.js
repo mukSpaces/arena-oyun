@@ -115,6 +115,11 @@ const ACTIONS = {
     pe.bids[p.id] = b;
     if (E.alive(g).every(x => pe.bids[x.id] !== undefined)) resolveAuction(g);
   },
+  pick(g, p, a) { // Şans kartı hedef seçimi
+    const pe = g.pending; if (!pe || pe.type !== 'pick' || pe.who !== p.id) return err('Seçim yok');
+    const opt = pe.options.find(o => String(o.v) === String(a.v)); if (!opt) return err('Geçersiz seçim');
+    g.pending = null; E.applyPick(g, p, E.CARD[pe.card], opt.v); afterLand(g);
+  },
   end(g, p) {
     if (!myTurn(g, p) || g.step !== 'rolled' || g.pending) return err('Turu şimdi bitiremezsin');
     advance(g);
@@ -269,6 +274,14 @@ function tick(g, isConn) {
     if (E.alive(g).every(x => pe.bids[x.id] !== undefined)) { resolveAuction(g); changed = true; }
     return changed;
   }
+  if (pe && pe.type === 'pick') { // hedef seçimi: bot/ayrılmış oyuncu hemen, insan süre dolunca otomatik seçer
+    const who = g.players[pe.who], ap = autopilot(g, who, isConn(who.id));
+    if (ap ? botReady(g.T.botDelay) : now > g.deadline) {
+      if (!ap) who.afk++;
+      const card = E.CARD[pe.card]; g.pending = null; E.applyPick(g, who, card, E.autoChoice(g, who, card, pe.options)); afterLand(g); return true;
+    }
+    return changed;
+  }
   if (g.trade) { // bot/ayrılmış hedef teklifi değerlendirir
     const tp = g.players[g.trade.to];
     if (autopilot(g, tp, isConn(tp.id)) && now - g.tradeAt > 1500) {
@@ -305,13 +318,14 @@ function tick(g, isConn) {
 // ---- Görünüm ----
 const PUB = ['startCash', 'salary', 'lock', 'auction', 'underdogBonus', 'underdogEvery', 'underdogAmount', 'maintenance', 'maintMode', 'wealthTaxEvery', 'wealthTaxPct', 'eventEvery', 'earlyRounds', 'buildPerTurn', 'loans', 'loanRate', 'maxDebt', 'turnSeconds', 'houseStock'];
 const untilNext = (round, every) => every ? (Math.ceil((round + 0.0001) / every) * every - round) : null;
+const p0 = (g, i) => g.players[i];
 function view(g, you, conn) {
   const nws = g.players.map(p => Math.round(E.netWorth(g, p)));
   const players = g.players.map((p, i) => {
     const groups = {}; for (const t of BOARD) if (g.owner[t.i] === i) { const k = t.g || 'S'; groups[k] = (groups[k] || 0) + 1; }
     const propVal = BOARD.reduce((s, t) => s + (g.owner[t.i] === i ? t.price + (t.houseCost || 0) * g.level[t.i] * 0.5 : 0), 0);
     return { id: i, name: p.name, color: COLORS[i], av: AVATARS[i], cash: p.cash, pos: p.pos, alive: p.alive, jail: p.jail, nw: nws[i], lapped: p.lapped,
-      online: conn(i), afk: p.afk >= 2, debt: p.debt, maint: p.alive && g.open ? E.maintOf(g, p) : 0, groups, propVal: Math.round(propVal) };
+      online: conn(i), afk: p.afk >= 2, debt: p.debt, maint: p.alive && g.open ? E.maintOf(g, p) : 0, groups, propVal: Math.round(propVal), shield: !!p0(g, i).shield, taxfree: p0(g, i).taxfree || 0 };
   });
   const v = {
     now: Date.now(), deadline: g.deadline, round: g.round, finalAt: g.finalAt, final: g.final, open: g.open, houses: g.houses,
@@ -320,6 +334,7 @@ function view(g, you, conn) {
     owner: g.owner, level: g.level, log: g.logs.slice(-30), events: g.events, banner: g.banner, fx: g.fx, labels: GROUP_LABEL,
     wealthIn: untilNext(g.round, g.cfg.wealthTaxEvery), eventIn: untilNext(g.round, g.cfg.eventEvery),
     cfg: Object.fromEntries(PUB.map(k => [k, g.cfg[k]])),
+    deck: { cards: E.DECK.map(c => ({ id: c.id, ic: c.ic, name: c.name, desc: c.desc })), left: g.deck.reduce((m, c) => { m[c.id] = (m[c.id] || 0) + 1; return m; }, {}), total: E.DECK.length, remaining: g.deck.length, last: g.lastCard || null },
     board: BOARD.map(t => ({ i: t.i, type: t.type, g: t.g, price: t.price, houseCost: t.houseCost, rent: t.rent, name: NAMES[t.i] })), players,
   };
   if (g.over) {

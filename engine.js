@@ -58,11 +58,30 @@ const CLASSIC = { ...ARENA, lock: false, auction: false, jackpot: true, bankrupt
   maintenance: 0, wealthTaxEvery: 0, eventEvery: 0, earlyRounds: 0, buildPerTurn: 0, loans: false,
   finalRound: Infinity, finalRoundByN: null, houseStock: 32, roundCap: 400, partial: 1 };
 
+// ---- Şans destesi: 20 kart (kalan kartlar oyunculara açık) ----
 const DECK = [
-  { t: 'cash', v: 100 }, { t: 'cash', v: 60 }, { t: 'cash', v: -50 }, { t: 'cash', v: -80 },
-  { t: 'go' }, { t: 'jail' }, { t: 'back3' }, { t: 'poorest', v: 120 }, { t: 'richest', v: 80 },
-  { t: 'payall', v: 20 }, { t: 'collectall', v: 20 }, { t: 'cash', v: 40 },
+  { id: 'c80', t: 'cash', v: 80, ic: '💰', name: 'Miras', desc: '+80₺ kazanırsın' },
+  { id: 'c50', t: 'cash', v: 50, ic: '🎁', name: 'Prim', desc: '+50₺ kazanırsın' },
+  { id: 'm40', t: 'cash', v: -40, ic: '🧾', name: 'Trafik cezası', desc: '40₺ ödersin' },
+  { id: 'm60', t: 'cash', v: -60, ic: '🔧', name: 'Tamirat', desc: '60₺ ödersin' },
+  { id: 'go', t: 'go', ic: '🏁', name: "Başlangıç'a git", desc: "Başlangıç'a ilerler, maaşın %60'ını alırsın" },
+  { id: 'jail', t: 'jail', ic: '👮', name: 'Hapse git', desc: 'Doğruca hapse gidersin' },
+  { id: 'back3', t: 'back3', ic: '↩️', name: '3 kare geri', desc: '3 kare geri gider, indiğin kareye göre davranırsın' },
+  { id: 'poorest', t: 'poorest', v: 120, ic: '📈', name: 'Yardım fonu', desc: 'En düşük net değerli oyuncu +120₺ alır' },
+  { id: 'richest', t: 'richest', v: 80, ic: '🏛️', name: 'Zenginlik vergisi', desc: 'En yüksek net değerli oyuncu 80₺ öder' },
+  { id: 'payall', t: 'payall', v: 20, ic: '🍢', name: 'Kebap ısmarla', desc: 'Her oyuncuya 20₺ ödersin' },
+  { id: 'collectall', t: 'collectall', v: 20, ic: '🎂', name: 'Doğum günü', desc: 'Her oyuncudan 20₺ alırsın' },
+  { id: 'festival', t: 'festival', ic: '🎉', name: 'Mahalle festivali', desc: 'En çok mülkün olduğu grupta 2 tur kira ×1.5 (mülkün yoksa +50₺)' },
+  { id: 'renewal', t: 'renewal', pick: 'group', ic: '🏗️', name: 'Kentsel dönüşüm ihbarı', desc: 'Seçtiğin rakip grubunda 2 tur kira ×0.6' },
+  { id: 'shield', t: 'shield', ic: '🛡️', name: 'Sigorta', desc: 'Bir sonraki kira ödemen yarıya iner' },
+  { id: 'taxfree', t: 'taxfree', ic: '📜', name: 'Vergi affı', desc: '2 tur bakım ve faiz ödemezsin' },
+  { id: 'bargain', t: 'bargain', pick: 'tile', ic: '🔨', name: 'Fırsat ihalesi', desc: 'Bankadaki bir mülk için hemen açık artırma başlatırsın' },
+  { id: 'metro', t: 'metro', pick: 'station', ic: '🚇', name: 'Metro bileti', desc: 'Seçtiğin istasyona gidersin, kira ödemezsin' },
+  { id: 'donate', t: 'donate', v: 60, ic: '💝', name: 'Bağış gecesi', desc: 'En zengin oyuncu en düşük net değerliye 60₺ aktarır' },
+  { id: 'audit', t: 'audit', ic: '🔍', name: 'Sürpriz denetim', desc: 'En çok mülkü olan oyuncu bakım bedelini bir kez daha öder' },
+  { id: 'flood', t: 'flood', pick: 'group', ic: '⛈️', name: 'Sel', desc: 'Seçtiğin grup bu tur kira getirmez' },
 ];
+const CARD = Object.fromEntries(DECK.map(c => [c.id, c]));
 const EVENTS = [
   { type: 'festival', icon: '🎉', text: 'Festival: kiralar ×1.5' },
   { type: 'roadwork', icon: '🚧', text: 'Yol çalışması: düşenler 30₺ öder' },
@@ -121,7 +140,7 @@ function rentOf(g, t) {
       const c = countGroup(g, o, t.g), size = GROUP_TILES[t.g].length;
       r = t.rent[0] * (c === size ? 2 : (c === 2 && size === 3) ? g.cfg.partial : 1);
     }
-    for (const e of eventsOn(g, t.g)) { if (e.type === 'festival') r *= 1.5; else if (e.type === 'renewal') r *= 0.6; }
+    for (const e of eventsOn(g, t.g)) { if (e.type === 'festival') r *= 1.5; else if (e.type === 'renewal') r *= 0.6; else if (e.type === 'flood') r = 0; }
   }
   if (g.final) r *= 2;
   return Math.round(r);
@@ -229,10 +248,10 @@ function moveTo(g, p, pos, passGo = true) {
   const old = p.pos; p.pos = ((pos % 32) + 32) % 32;
   if (passGo && (p.pos < old || (p.pos === 0 && old !== 0))) passedGo(g, p);
 }
-function passedGo(g, p) {
-  gain(g, p, g.cfg.salary, 'salary'); say(g, `${nm(p)} Başlangıç'tan geçti +${g.cfg.salary}₺`);
+function passedGo(g, p, frac = 1) {
+  const sal = Math.round(g.cfg.salary * frac); gain(g, p, sal, 'salary'); say(g, `${nm(p)} Başlangıç'tan geçti +${sal}₺`);
   if (!p.lapped) { p.lapped = true; if (alive(g).every(x => x.lapped)) { g.open = true; banner(g, '🔓', 'Herkes 1 tur attı: satın alma açıldı!', 'ok'); } }
-  if (g.cfg.underdogBonus > 0 && g.open) {
+  if (frac === 1 && g.cfg.underdogBonus > 0 && g.open) {
     const al = alive(g), low = al.reduce((m, x) => netWorth(g, x) < netWorth(g, m) ? x : m);
     if (low.id === p.id && al.length > 2) { const b = Math.round(g.cfg.salary * g.cfg.underdogBonus); gain(g, p, b, 'bonus'); say(g, `${nm(p)} geri dönüş bonusu +${b}₺`); }
   }
@@ -259,7 +278,10 @@ function landOn(g, p, depth = 0) {
         if (botBuyWants(g, p, t)) { p.cash -= t.price; g.owner[t.i] = p.id; }
         else if (g.cfg.auction) runAuction(g, t);
       } else if (o !== p.id) {
-        const rt = rentOf(g, t), ow = g.players[o];
+        if (p.freeRent) { say(g, `${nm(p)} metro bileti ile ${tn(g, t.i)} için kira ödemedi`); return; }
+        let rt = rentOf(g, t); const ow = g.players[o];
+        if (rt === 0) { say(g, `⛈️ ${tn(g, t.i)}: sel nedeniyle kira yok`); return; }
+        if (p.shield) { rt = Math.ceil(rt / 2); p.shield = false; say(g, `🛡️ ${nm(p)} sigorta kullandı: kira yarıya indi`); }
         say(g, `${nm(p)} → ${nm(ow)}: ${tn(g, t.i)} kirası ${rt}₺`);
         banner(g, '💸', `${tn(g, t.i)}: ${nm(p)} → ${nm(ow)} · ${rt}₺ kira`, 'rent');
         g.stats[p.id].rentOut += rt; g.stats[o].rentIn += rt;
@@ -271,27 +293,78 @@ function landOn(g, p, depth = 0) {
     case 'park': if (g.cfg.jackpot && g.parking) { gain(g, p, g.parking, 'park'); g.parking = 0; } return;
     case 'gotojail': say(g, `${nm(p)} hapse girdi`); banner(g, '👮', `${nm(p)} hapse girdi`, 'warn'); toJail(g, p); return;
     case 'ch': {
-      if (!g.deck.length) g.deck = shuffle(DECK.slice(), g.rand);
-      const c = g.deck.pop(), al = alive(g);
-      const CT = { cash: c.v >= 0 ? `+${c.v}₺ kazandı` : `${-c.v}₺ ödedi`, go: 'Başlangıç\'a gitti', jail: 'hapse girdi', back3: '3 kare geri gitti',
-        poorest: `en düşük net değerli oyuncu +${c.v}₺ aldı`, richest: `en zengin oyuncu ${c.v}₺ ödedi`, payall: `herkese ${c.v}₺ ödedi`, collectall: `herkesten ${c.v}₺ aldı` };
-      say(g, `Şans (${nm(p)}): ${CT[c.t]}`); banner(g, '❓', `Şans: ${nm(p)} ${CT[c.t]}`, 'card');
+      if (!g.deck.length) { g.deck = shuffle(DECK.slice(), g.rand); say(g, '🃏 Şans destesi yeniden karıştırıldı'); }
+      const c = g.deck.pop(), al = alive(g); g.lastCard = { id: c.id, by: p.id };
+      say(g, `Şans (${nm(p)}): ${c.ic} ${c.name} — ${c.desc}`); banner(g, c.ic, `Şans: ${nm(p)} → ${c.name}`, 'card');
+      const before = g.cardHook ? g.players.map(x => netWorth(g, x)) : null;
       if (c.t === 'cash') { if (c.v >= 0) gain(g, p, c.v, 'card'); else pay(g, p, -c.v, null, 'card'); }
-      else if (c.t === 'go') moveTo(g, p, 0);
+      else if (c.t === 'go') { moveTo(g, p, 0, false); passedGo(g, p, 0.6); }
       else if (c.t === 'jail') toJail(g, p);
       else if (c.t === 'back3') { p.pos = (p.pos + 29) % 32; if (depth < 2) landOn(g, p, depth + 1); }
       else if (c.t === 'poorest') { const low = al.reduce((m, x) => netWorth(g, x) < netWorth(g, m) ? x : m); gain(g, low, c.v, 'card'); }
       else if (c.t === 'richest') { const hi = al.reduce((m, x) => netWorth(g, x) > netWorth(g, m) ? x : m); pay(g, hi, c.v, null, 'card'); }
       else if (c.t === 'payall') { for (const x of al) if (x !== p && p.alive) pay(g, p, c.v, x, 'card'); }
       else if (c.t === 'collectall') { for (const x of al) if (x !== p && x.alive && p.alive) pay(g, x, c.v, p, 'card'); }
+      else if (c.t === 'festival') {
+        const gs = Object.keys(GROUPS).map(k => ({ k, n: countGroup(g, p.id, k), s: groupStake(g, p.id, k) })).filter(x => x.n > 0).sort((x, y) => y.n - x.n || y.s - x.s);
+        if (!gs.length) { gain(g, p, 50, 'card'); say(g, `${nm(p)} mülkü olmadığı için +50₺ aldı`); } else setEvent(g, gs[0].k, 'festival', g.round + 1, nm(p));
+      }
+      else if (c.t === 'shield') { p.shield = true; }
+      else if (c.t === 'taxfree') { p.taxfree = 2; }
+      else if (c.t === 'donate') { const hi = al.reduce((m, x) => netWorth(g, x) > netWorth(g, m) ? x : m), lo = al.reduce((m, x) => netWorth(g, x) < netWorth(g, m) ? x : m); if (hi !== lo) pay(g, hi, c.v, lo, 'card'); }
+      else if (c.t === 'audit') {
+        const cnt = x => ownedBy(g, x.id).length, tg = al.slice().sort((x, y) => cnt(y) - cnt(x) || netWorth(g, y) - netWorth(g, x))[0];
+        if (tg && cnt(tg)) { say(g, `🔍 ${nm(tg)} denetlendi: bakım bedelini bir kez daha ödedi`); pay(g, tg, Math.max(30, maintOf(g, tg)), null, 'tax'); } else say(g, 'Kimsenin mülkü yok: denetim boşa gitti');
+      }
+      else if (c.pick) { // hedef seçtiren kartlar
+        const opts = cardOptions(g, p, c);
+        if (!opts.length) { gain(g, p, 40, 'card'); say(g, `${nm(p)} için uygun hedef yok: +40₺`); }
+        else if (g.interactive) g.pending = { type: 'pick', card: c.id, who: p.id, options: opts };
+        else applyPick(g, p, c, autoChoice(g, p, c, opts));
+      }
+      if (g.cardHook && !g.pending) g.cardHook(c, p, before);
       return;
     }
   }
 }
 
+// ---- Hedef seçtiren Şans kartları ----
+const groupStake = (g, pid, k) => GROUP_TILES[k].reduce((sum, i) => sum + (g.owner[i] === pid ? BOARD[i].price + (BOARD[i].houseCost || 0) * g.level[i] : 0), 0);
+const rivalStake = (g, pid, k) => GROUP_TILES[k].reduce((sum, i) => sum + (g.owner[i] >= 0 && g.owner[i] !== pid ? BOARD[i].price + (BOARD[i].houseCost || 0) * g.level[i] : 0), 0);
+function setEvent(g, grp, type, until, who) {
+  g.events = g.events.filter(e => e.group !== grp); g.events.push({ group: grp, type, until });
+  const ic = { festival: '🎉', renewal: '🏗️', flood: '⛈️', roadwork: '🚧' }[type], tx = { festival: 'Festival: kiralar ×1.5 (2 tur)', renewal: 'Kentsel dönüşüm: kiralar ×0.6 (2 tur)', flood: 'Sel: bu tur kira yok' }[type];
+  say(g, `${ic} ${glabel(g, grp)}: ${tx}${who ? ' · ' + who : ''}`); banner(g, ic, `${glabel(g, grp)} — ${tx}`, 'event'); fx(g, { k: 'ev', group: grp });
+}
+function cardOptions(g, p, c) {
+  if (c.pick === 'group') {
+    const ks = Object.keys(GROUPS).filter(k => c.t === 'flood' || rivalStake(g, p.id, k) > 0);
+    return ks.map(k => ({ v: k, grp: k, label: `${glabel(g, k)} · ${GROUP_TILES[k].filter(i => g.owner[i] >= 0 && g.owner[i] !== p.id).length}/${GROUP_TILES[k].length} rakip mülkü` }));
+  }
+  if (c.pick === 'station') return STATIONS.map(i => ({ v: i, grp: 'S', label: `${tn(g, i)} · ${g.owner[i] === -1 ? 'boş' : g.owner[i] === p.id ? 'senin' : nm(g.players[g.owner[i]])}` }));
+  if (c.pick === 'tile') return g.open ? BOARD.filter(t => (t.type === 'prop' || t.type === 'station') && g.owner[t.i] === -1).map(t => ({ v: t.i, grp: t.g || 'S', label: `${tn(g, t.i)} · ${t.price}₺` })) : [];
+  return [];
+}
+function autoChoice(g, p, c, opts) { // bot / zaman aşımı seçimi
+  const score = o => {
+    if (c.pick === 'group') return rivalStake(g, p.id, o.v) - 1.5 * groupStake(g, p.id, o.v);
+    if (c.pick === 'station') { const ow = g.owner[o.v]; return ow === -1 && g.open ? 3 : ow === p.id ? 1 : 2; }
+    const t = BOARD[o.v]; return canOwn(g, p.id, t) ? botValue(g, p, t) : -1;
+  };
+  return opts.slice().sort((x, y) => score(y) - score(x))[0].v;
+}
+function applyPick(g, p, c, v) {
+  if (c.t === 'renewal') setEvent(g, v, 'renewal', g.round + 1, nm(p));
+  else if (c.t === 'flood') setEvent(g, v, 'flood', g.round, nm(p));
+  else if (c.t === 'metro') { p.pos = +v; p.freeRent = true; say(g, `🚇 ${nm(p)} ${tn(g, +v)} istasyonuna gitti`); landOn(g, p, 1); p.freeRent = false; }
+  else if (c.t === 'bargain') { const t = BOARD[+v]; say(g, `🔨 ${nm(p)} ${tn(g, t.i)} için ihale başlattı`); banner(g, '🔨', `${tn(g, t.i)} açık artırmada!`, 'auction'); if (g.interactive) startAuction(g, t); else runAuction(g, t); }
+  if (g.cardHook) g.cardHook(c, p, null);
+}
+
 // Tur başı: bakım + kredi faizi. false dönerse oyuncu elendi.
 function startOfTurn(g, p) {
   p.built = 0;
+  if (p.taxfree > 0) { p.taxfree--; say(g, `📜 ${nm(p)}: vergi affı, bakım ve faiz yok`); return p.alive; }
   if (g.open) { const m = maintOf(g, p); if (m && !pay(g, p, m, null, 'maint')) return false; }
   if (p.debt > 0) { const i = Math.ceil(p.debt * g.cfg.loanRate / 100); say(g, `${nm(p)} kredi faizi: ${i}₺ (borç ${p.debt}₺)`); if (!pay(g, p, i, null, 'interest')) return false; }
   return p.alive;
@@ -361,8 +434,8 @@ function endRound(g) {
   }
 }
 
-function playGame(n, cfg, seed) {
-  const g = newGame(n, cfg, seed);
+function playGame(n, cfg, seed, setup) {
+  const g = newGame(n, cfg, seed); if (setup) setup(g);
   while (!g.over) {
     for (const p of g.players) {
       if (!p.alive) continue;
@@ -376,4 +449,4 @@ function playGame(n, cfg, seed) {
 
 module.exports = { ARENA, CLASSIC, BOARD, GROUPS, GROUP_TILES, STATIONS, EVENTS, playGame, newGame, netWorth, ownedBy, hasGroup, countGroup, rentOf,
   moveTo, landOn, pay, gain, fx, banner, endRound, botValue, botBuyWants, botBuild, toJail, nm, say, tn, glabel, RESERVE, reserve, canOwn, maintOf, startOfTurn, startAuction,
-  finalRoundFor, alive };
+  finalRoundFor, alive, DECK, CARD, cardOptions, autoChoice, applyPick };
