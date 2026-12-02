@@ -48,6 +48,11 @@ function bankSheet() {
 }
 
 // ---- pazarlık masası (takas) ----
+function counterSheet() { // gelen teklifi güncelleyip geri gönder: veren/alan taraflar bu kişinin bakışına çevrilir
+  const tr = S.trade; if (!tr || tr.to !== S.you) return;
+  tradeDraft = { mode: 'counter', to: tr.from, give: [...tr.get], get: [...tr.give], giveCash: tr.getCash, getCash: tr.giveCash, n: (tr.n && tr.n[S.you]) || 0 };
+  tradeSheet();
+}
 function tradeSheet(to) {
   if (to === undefined && !tradeDraft) { const others = S.players.filter(p => p.alive && p.id !== S.you);
     return sheet(`<h3>Kiminle takas?</h3>${others.map(p => `<button style="width:100%;margin:4px 0;border-left:6px solid ${p.color};display:flex;gap:10px;align-items:center" onclick="tradeSheet(${p.id})"><span style="font-size:22px">${p.av}</span>${esc(p.name)}<span class="mu" style="margin-left:auto">${Object.values(p.groups).reduce((a, b) => a + b, 0)} mülk · ${money(p.cash)}</span></button>`).join('')}`); }
@@ -56,15 +61,15 @@ function tradeSheet(to) {
   const ok = i => { const t = S.board[i]; return !(t.g && S.board.some(x => x.g === t.g && S.level[x.i] > 0)); };
   const list = (who, key) => S.board.filter(t => (t.type === 'prop' || t.type === 'station') && S.owner[t.i] === who && ok(t.i)).map(t => `<span class="chip ${d[key].includes(t.i) ? 'on' : ''}" onclick="togg('${key}',${t.i})"><span class="dot" style="background:${GC[t.g || 'S']}"></span>${esc(t.name)} <span class="mu">${t.price}</span></span>`).join('') || '<span class="mu">Takas edilebilir mülk yok</span>';
   const cash = (k, max) => `<div class="step" style="margin:4px 0"><button style="width:44px;min-height:44px" onclick="tcash('${k}',-50,${max})">−</button><div class="num" style="font-size:26px">${money(d[k])}</div><button style="width:44px;min-height:44px" onclick="tcash('${k}',50,${max})">+</button></div>`;
-  sheet(`<h3>🤝 Pazarlık masası · ${other.av} ${esc(other.name)}</h3>
+  sheet(`<h3>🤝 ${d.mode === 'counter' ? `Karşı teklif (${d.n + 1}/2)` : 'Pazarlık masası'} · ${other.av} ${esc(other.name)}</h3><div class="mu" style="margin-bottom:6px">Mülk ve nakdi birlikte teklif edebilirsin. Karşı taraf kabul etmezse en fazla 2 teklif hakkı ile pazarlık sürer.</div>
   <div class="two"><div><div class="mu">SEN VERİRSİN</div>${list(S.you, 'give')}${cash('giveCash', me.cash)}</div><div><div class="mu">SEN ALIRSIN</div>${list(d.to, 'get')}${cash('getCash', other.cash)}</div></div>
   ${fairBar(tradeVal(d.get, d.getCash), tradeVal(d.give, d.giveCash))}
   <div class="mu">Liste değeri: verdiğin ${money(tradeVal(d.give, d.giveCash))} ↔ aldığın ${money(tradeVal(d.get, d.getCash))}</div>
-  <button class="pri big-btn" style="margin-top:8px" onclick="sendTrade()">Teklifi gönder</button>`, true);
+  <button class="pri big-btn" style="margin-top:8px" onclick="sendTrade()">${d.mode === 'counter' ? 'Karşı teklifi gönder' : 'Teklifi gönder'}</button>`, true);
 }
 function togg(k, i) { const a = tradeDraft[k], x = a.indexOf(i); x >= 0 ? a.splice(x, 1) : a.push(i); SFX.click(); tradeSheet(); }
 function tcash(k, d, max) { tradeDraft[k] = Math.max(0, Math.min(max, tradeDraft[k] + d)); SFX.click(); tradeSheet(); }
-async function sendTrade() { const r = await api('act', { action: { type: 'propose', ...tradeDraft } }); if (r.error) toast(r.error); else closeSheet(); }
+async function sendTrade() { const d = tradeDraft; const r = await api('act', { action: { type: d.mode === 'counter' ? 'counter' : 'propose', to: d.to, give: d.give, get: d.get, giveCash: d.giveCash, getCash: d.getCash } }); if (r.error) toast(r.error); else closeSheet(); }
 
 function rulesSheet() {
   const c = S.cfg;

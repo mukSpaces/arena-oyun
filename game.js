@@ -157,8 +157,19 @@ const ACTIONS = {
     const tr = { from: p.id, to: to.id, give: (a.give || []).map(Number), get: (a.get || []).map(Number), giveCash: Math.max(0, Math.floor(+a.giveCash || 0)), getCash: Math.max(0, Math.floor(+a.getCash || 0)) };
     const e = checkTrade(g, tr); if (e) return err(e);
     if (!tr.give.length && !tr.get.length && !tr.giveCash && !tr.getCash) return err('Boş teklif');
+    tr.n = { [p.id]: 1, [to.id]: 0 }; // her taraf en fazla 2 teklif hakkına sahip
     g.trade = tr; g.tradeDeadline = Date.now() + g.T.trade; g.tradeAt = Date.now();
     g.say(`${p.name} → ${to.name}: takas teklifi`); E.banner(g, '🤝', `${p.name} → ${to.name}: takas teklifi`, 'trade');
+  },
+  counter(g, p, a) { // teklifi alan kişi kabul etmeden güncelleyip geri yollar (her taraf en fazla 2 teklif)
+    const old = g.trade; if (!old || old.to !== p.id) return err('Teklif yok');
+    const used = (old.n && old.n[p.id]) || 0; if (used >= 2) return err('Teklif hakkın bitti (en fazla 2): kabul ya da reddet');
+    const other = g.players[old.from];
+    const tr = { from: p.id, to: other.id, give: (a.give || []).map(Number), get: (a.get || []).map(Number), giveCash: Math.max(0, Math.floor(+a.giveCash || 0)), getCash: Math.max(0, Math.floor(+a.getCash || 0)), n: { ...old.n, [p.id]: used + 1 } };
+    const e = checkTrade(g, tr); if (e) return err(e);
+    if (!tr.give.length && !tr.get.length && !tr.giveCash && !tr.getCash) return err('Boş teklif');
+    g.trade = tr; g.tradeDeadline = Date.now() + g.T.trade; g.tradeAt = Date.now();
+    g.say(`${p.name} → ${other.name}: karşı teklif (${used + 1}/2)`); E.banner(g, '🤝', `${p.name} → ${other.name}: karşı teklif (${used + 1}/2)`, 'trade');
   },
   accept(g, p) {
     const tr = g.trade; if (!tr || tr.to !== p.id) return err('Teklif yok');
@@ -262,7 +273,15 @@ function tick(g, isConn) {
     const tp = g.players[g.trade.to];
     if (autopilot(g, tp, isConn(tp.id)) && now - g.tradeAt > 1500) {
       const { net, base } = tradeNet(g, tp.id, g.trade);
-      if (net >= 0.08 * base && net > 0) act(g, tp.id, { type: 'accept' }); else { g.say(`${tp.name} takas teklifini reddetti`); g.trade = null; }
+      const tr = g.trade;
+      if (net >= 0.08 * base && net > 0) act(g, tp.id, { type: 'accept' });
+      else {
+        // bot: teklif makulse eksik farkı nakit olarak isteyip karşı teklif verir (hakkı varsa)
+        const from = g.players[tr.from], extra = Math.ceil((0.08 * base - net) / 10) * 10 + 10;
+        const can = tp.isBot && ((tr.n && tr.n[tp.id]) || 0) < 2 && extra > 0 && extra <= 0.5 * base && from.cash >= tr.giveCash + extra;
+        if (can) act(g, tp.id, { type: 'counter', give: tr.get, get: tr.give, giveCash: tr.getCash, getCash: tr.giveCash + extra });
+        if (!can || g.trade === tr) { g.say(`${tp.name} takas teklifini reddetti`); g.trade = null; }
+      }
       changed = true;
     }
     return changed;

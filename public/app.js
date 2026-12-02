@@ -8,7 +8,7 @@ let sess = null, S = null, es = null, tradeDraft = null, last = {}, tokEls = {},
 let gameBuilt = false, zoom = 1, lastFx = 0, lastRoll = -1, rollAnim = -1, moveHold = 0, lastBanner = 0, lastKey = '', bidVal = 0, bidTile = -1, lockedBid = null, resultShown = false, setOpen = false;
 try { sess = JSON.parse(localStorage.getItem('arena')); zoom = +localStorage.getItem('arena-zoom') || 1; } catch {}
 
-const APP_VERSION = '2.0.2';
+const APP_VERSION = '2.0.3';
 const api = async (path, body, ms = 20000) => {
   const ctl = typeof AbortController !== 'undefined' ? new AbortController() : null, to = setTimeout(() => ctl && ctl.abort(), ms);
   try { const r = await fetch('/api/' + path, { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ ...body, ...(sess || {}) }), signal: ctl ? ctl.signal : undefined }); return await r.json(); }
@@ -203,11 +203,12 @@ function actions(me, mine) {
   if (S.over) return `<button class="pri big-btn" onclick="showResult()">🏆 Sonuçları gör</button>`;
   if (!me.alive) return `<div class="card mu">Elendin — oyunu izliyorsun.</div>`;
   const pe = S.pending, tr = S.trade, tw = '<div class="timer"><i class="tm"></i></div>';
-  if (tr && tr.to === S.you) { const a = S.players[tr.from];
-    return `<div class="card"><div class="big">🤝 ${a.av} ${esc(a.name)} sana teklif yolladı</div>${tw}<div class="two"><div><div class="mu">SEN ALIRSIN</div>${tr.give.map(pcard).join('')}${tr.giveCash ? `<div class="big" style="font-size:22px">+ ${money(tr.giveCash)}</div>` : ''}${!tr.give.length && !tr.giveCash ? '<div class="mu">—</div>' : ''}</div>
+  if (tr && tr.to === S.you) { const a = S.players[tr.from], myN = (tr.n && tr.n[S.you]) || 0;
+    return `<div class="card"><div class="big">🤝 ${a.av} ${esc(a.name)} ${myN ? 'karşı teklif yolladı' : 'sana teklif yolladı'}</div><div class="mu">Teklifleşme: ${a.name} ${(tr.n && tr.n[tr.from]) || 1}/2 · sen ${myN}/2</div>${tw}<div class="two"><div><div class="mu">SEN ALIRSIN</div>${tr.give.map(pcard).join('')}${tr.giveCash ? `<div class="big" style="font-size:22px">+ ${money(tr.giveCash)}</div>` : ''}${!tr.give.length && !tr.giveCash ? '<div class="mu">—</div>' : ''}</div>
     <div><div class="mu">SEN VERİRSİN</div>${tr.get.map(pcard).join('')}${tr.getCash ? `<div class="big" style="font-size:22px">− ${money(tr.getCash)}</div>` : ''}${!tr.get.length && !tr.getCash ? '<div class="mu">—</div>' : ''}</div></div>
-    ${fairBar(tradeVal(tr.give, tr.giveCash), tradeVal(tr.get, tr.getCash), true)}<div class="pbtn"><button class="ok big-btn" onclick="act({type:'accept'})">Kabul</button><button class="bad big-btn" onclick="act({type:'decline'})">Reddet</button></div></div>`; }
-  if (tr) return tr.from === S.you ? `<div class="card"><div class="big">🤝 Teklifin ${esc(S.players[tr.to].name)} kişisine gitti</div>${tw}<div class="mu">Cevap bekleniyor…</div><button style="width:100%;margin-top:6px" onclick="act({type:'decline'})">İptal et</button></div>` : `<div class="card mu">${esc(S.players[tr.from].name)} ↔ ${esc(S.players[tr.to].name)} pazarlık yapıyor…</div>`;
+    ${fairBar(tradeVal(tr.give, tr.giveCash), tradeVal(tr.get, tr.getCash), true)}<div class="pbtn"><button class="ok big-btn" onclick="act({type:'accept'})">Kabul</button><button class="bad big-btn" onclick="act({type:'decline'})">Reddet</button></div>
+    ${myN < 2 ? `<button style="width:100%;margin-top:6px" onclick="counterSheet()">✏️ Karşı teklif ver <span class="mu">(${myN}/2 hakkını kullandın)</span></button>` : '<div class="mu" style="margin-top:6px;text-align:center">Teklif hakkın bitti: kabul ya da reddet</div>'}</div>`; }
+  if (tr) return tr.from === S.you ? `<div class="card"><div class="big">🤝 ${((tr.n && tr.n[S.you]) || 0) > 1 ? 'Karşı teklifin' : 'Teklifin'} ${esc(S.players[tr.to].name)} kişisine gitti <span class="mu">(${(tr.n && tr.n[S.you]) || 1}/2)</span></div>${tw}<div class="mu">Cevap bekleniyor…</div><button style="width:100%;margin-top:6px" onclick="act({type:'decline'})">İptal et</button></div>` : `<div class="card mu">${esc(S.players[tr.from].name)} ↔ ${esc(S.players[tr.to].name)} pazarlık yapıyor…</div>`;
   if (animating() && (pe || mine)) return `<div class="card mu" style="text-align:center">🚶 ${esc(S.players[S.turn].name)} ilerliyor…</div>`;
   if (pe && pe.type === 'buy') {
     const t = S.board[pe.tile], lack = me.cash < t.price;
