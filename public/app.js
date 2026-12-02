@@ -8,7 +8,7 @@ let sess = null, S = null, es = null, tradeDraft = null, last = {}, tokEls = {},
 let gameBuilt = false, zoom = 1, lastFx = 0, lastRoll = -1, rollAnim = -1, moveHold = 0, lastBanner = 0, lastKey = '', bidVal = 0, bidTile = -1, lockedBid = null, resultShown = false, setOpen = false;
 try { sess = JSON.parse(localStorage.getItem('arena')); zoom = +localStorage.getItem('arena-zoom') || 1; } catch {}
 
-const APP_VERSION = '2.1.0';
+const APP_VERSION = '2.2.0';
 const api = async (path, body, ms = 20000) => {
   const ctl = typeof AbortController !== 'undefined' ? new AbortController() : null, to = setTimeout(() => ctl && ctl.abort(), ms);
   try { const r = await fetch('/api/' + path, { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ ...body, ...(sess || {}) }), signal: ctl ? ctl.signal : undefined }); return await r.json(); }
@@ -90,7 +90,7 @@ function renderHome(app) {
 const SET_UI = [
   ['💰 Para', [['startCash', 'Başlangıç parası', '₺'], ['salary', 'Başlangıç maaşı (her turda)', '₺'], ['loanRate', 'Kredi faizi (her tur)', '%'], ['maxDebt', 'Azami kredi borcu', '₺']]],
   ['⏱ Süre', [['lengthMul', 'Oyun uzunluğu', '×'], ['turnSeconds', 'Hamle süresi', ' sn']]],
-  ['⚖️ Denge', [['maintenance', 'Bakım (mülk başı)', '₺'], ['wealthTaxEvery', 'Servet vergisi: kaç turda bir (0 = kapalı)', ' tur'], ['wealthTaxPct', 'Servet vergisi oranı', '%'],
+  ['⚖️ Denge', [['houseCostMul', 'Kat (ev/otel) bedeli: arsa fiyatı ×', '×'], ['maintenance', 'Bakım (mülk başı)', '₺'], ['wealthTaxEvery', 'Servet vergisi: kaç turda bir (0 = kapalı)', ' tur'], ['wealthTaxPct', 'Servet vergisi oranı', '%'],
     ['underdogEvery', 'Geri dönüş desteği: kaç turda bir (0 = kapalı)', ' tur'], ['underdogAmount', 'Geri dönüş desteği tutarı', '₺'], ['earlyRounds', 'Erken oyun sınırı (0 = kapalı)', ' tur'], ['buildPerTurn', 'İnşaat izni: tur başı (0 = sınırsız)', '']]],
   ['🎉 Etkinlik', [['eventEvery', 'Mahalle etkinliği: kaç turda bir (0 = kapalı)', ' tur']]],
 ];

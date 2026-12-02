@@ -131,9 +131,10 @@ const ACTIONS = {
     const lv = GROUP_TILES[t.g].map(i => g.level[i]);
     if (g.level[t.i] > Math.min(...lv) || g.level[t.i] >= 5) return err('Eşit dağıtım kuralı');
     if (g.houses <= 0) return err('Ev stoğu bitti');
-    if (p.cash < t.houseCost) return err('Yetersiz nakit');
-    p.cash -= t.houseCost; g.level[t.i]++; g.houses--; p.built++;
-    E.fx(g, { k: 'm', p: p.id, amt: -t.houseCost, w: 'build' }); E.fx(g, { k: 'b', tile: t.i });
+    const cost = E.hc(g, t);
+    if (p.cash < cost) return err(`Yetersiz nakit (kat bedeli ${cost}₺)`);
+    p.cash -= cost; g.level[t.i]++; g.houses--; p.built++;
+    E.fx(g, { k: 'm', p: p.id, amt: -cost, w: 'build' }); E.fx(g, { k: 'b', tile: t.i });
     g.say(`${p.name} ${NAMES[t.i]} geliştirdi (seviye ${g.level[t.i]})`);
     if (g.houses <= 0 && !g.final) { g.final = true; g.say('Ev stoğu bitti: FİNAL FAZI başladı (kiralar x2)'); E.banner(g, '⏱️', 'Ev stoğu bitti: FİNAL FAZI (kiralar ×2)', 'warn'); }
   },
@@ -142,7 +143,7 @@ const ACTIONS = {
     const t = BOARD[a.tile]; if (!t || t.type !== 'prop' || g.owner[t.i] !== p.id || g.level[t.i] <= 0) return err('Satılamaz');
     const lv = GROUP_TILES[t.g].map(i => g.level[i]);
     if (g.level[t.i] < Math.max(...lv)) return err('Eşit dağıtım kuralı');
-    g.level[t.i]--; g.houses++; E.gain(g, p, Math.floor(t.houseCost / 2), 'sell');
+    g.level[t.i]--; g.houses++; E.gain(g, p, Math.floor(E.hc(g, t) / 2), 'sell');
   },
   loan(g, p, a) {
     if (!g.cfg.loans) return err('Kredi kapalı');
@@ -316,14 +317,14 @@ function tick(g, isConn) {
 }
 
 // ---- Görünüm ----
-const PUB = ['startCash', 'salary', 'lock', 'auction', 'underdogBonus', 'underdogEvery', 'underdogAmount', 'maintenance', 'maintMode', 'wealthTaxEvery', 'wealthTaxPct', 'eventEvery', 'earlyRounds', 'buildPerTurn', 'loans', 'loanRate', 'maxDebt', 'turnSeconds', 'houseStock'];
+const PUB = ['startCash', 'salary', 'lock', 'auction', 'underdogBonus', 'underdogEvery', 'underdogAmount', 'maintenance', 'maintMode', 'wealthTaxEvery', 'wealthTaxPct', 'eventEvery', 'earlyRounds', 'buildPerTurn', 'loans', 'loanRate', 'maxDebt', 'turnSeconds', 'houseStock', 'houseCostMul'];
 const untilNext = (round, every) => every ? (Math.ceil((round + 0.0001) / every) * every - round) : null;
 const p0 = (g, i) => g.players[i];
 function view(g, you, conn) {
   const nws = g.players.map(p => Math.round(E.netWorth(g, p)));
   const players = g.players.map((p, i) => {
     const groups = {}; for (const t of BOARD) if (g.owner[t.i] === i) { const k = t.g || 'S'; groups[k] = (groups[k] || 0) + 1; }
-    const propVal = BOARD.reduce((s, t) => s + (g.owner[t.i] === i ? t.price + (t.houseCost || 0) * g.level[t.i] * 0.5 : 0), 0);
+    const propVal = BOARD.reduce((s, t) => s + (g.owner[t.i] === i ? t.price + E.hc(g, t) * g.level[t.i] * 0.5 : 0), 0);
     return { id: i, name: p.name, color: COLORS[i], av: AVATARS[i], cash: p.cash, pos: p.pos, alive: p.alive, jail: p.jail, nw: nws[i], lapped: p.lapped,
       online: conn(i), afk: p.afk >= 2, debt: p.debt, maint: p.alive && g.open ? E.maintOf(g, p) : 0, groups, propVal: Math.round(propVal), shield: !!p0(g, i).shield, taxfree: p0(g, i).taxfree || 0 };
   });
@@ -335,7 +336,7 @@ function view(g, you, conn) {
     wealthIn: untilNext(g.round, g.cfg.wealthTaxEvery), eventIn: untilNext(g.round, g.cfg.eventEvery),
     cfg: Object.fromEntries(PUB.map(k => [k, g.cfg[k]])),
     deck: { cards: E.DECK.map(c => ({ id: c.id, ic: c.ic, name: c.name, desc: c.desc })), left: g.deck.reduce((m, c) => { m[c.id] = (m[c.id] || 0) + 1; return m; }, {}), total: E.DECK.length, remaining: g.deck.length, last: g.lastCard || null },
-    board: BOARD.map(t => ({ i: t.i, type: t.type, g: t.g, price: t.price, houseCost: t.houseCost, rent: t.rent, name: NAMES[t.i] })), players,
+    board: BOARD.map(t => ({ i: t.i, type: t.type, g: t.g, price: t.price, houseCost: E.hc(g, t), rent: t.rent, name: NAMES[t.i] })), players,
   };
   if (g.over) {
     const order = players.map(p => p.id).sort((a, b) => nws[b] - nws[a]);

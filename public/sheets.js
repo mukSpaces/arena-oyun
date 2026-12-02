@@ -83,6 +83,7 @@ function rulesSheet() {
   <p>🏁 <b>Açılış turu:</b> ${c.lock ? 'herkes Başlangıç\'tan bir kez geçene kadar kimse mülk alamaz.' : 'kapalı.'}</p>
   <p>🏘 <b>Mahalleler:</b> nüfusu en kalabalık mahalleler en pahalı gruptadır. Aynı gruptan 2 arsa kirayı ×1.5, tamamı ×2 yapar ve kat eklemeni sağlar.</p>
   ${c.auction ? '<p>🔨 <b>Zorunlu açık artırma:</b> almadığın arsa gizli tekliflerle satılır (2. fiyat, taban = liste fiyatının yarısı).</p>' : ''}
+  <p>🏠 <b>Kat bedeli:</b> arsanın fiyatıyla orantılıdır (×${c.houseCostMul}), başlangıç parası ve oyuncu sayısına göre ayarlanır. Kira da fiyata göre artar: pahalı mahalle orantısızca daha çok kazandırır. Hemen çok kat yapamazsın, erken tamamlanan grup avantaj sağlar.</p>
   <p>🛠 <b>Bakım:</b> mülk başı ${c.maintenance}₺/tur${c.maintMode === 'progressive' ? '; net değerin ortalamanın üstündeyse artar (0.5×–2.5×)' : ''}.</p>
   ${c.wealthTaxEvery ? `<p>🏛 <b>Servet vergisi:</b> her ${c.wealthTaxEvery} turun sonunda en yüksek net değerli oyuncu %${c.wealthTaxPct} bankaya öder.</p>` : ''}
   ${c.underdogEvery ? `<p>📈 <b>Geri dönüş:</b> Başlangıç'tan geçen en düşük net değerli +%${Math.round(c.underdogBonus * 100)} maaş alır; her ${c.underdogEvery} turda en düşük net değerliye +${c.underdogAmount}₺.</p>` : ''}

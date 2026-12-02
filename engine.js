@@ -13,6 +13,9 @@ const LAYOUT = ['GO', 'A0', 'A1', 'CH', 'S', 'B0', 'CH', 'B1', 'JAIL', 'B2', 'C0
   'PARK', 'D0', 'D1', 'CH', 'D2', 'S', 'E0', 'E1', 'GOTOJAIL', 'E2', 'TAX', 'F0', 'S', 'F1', 'CH', 'F2'];
 const RENT_MULT = [0.08, 0.4, 1.1, 2.4, 3.4, 4.4]; // seviye 0..5 (5 = otel)
 const r5 = x => Math.max(2, Math.round(x / 5) * 5);
+// Kira eğrisi: kira = fiyat × seviye çarpanı × (fiyat/170)^α. α>0 ise pahalı mahalleler orantısızca daha çok kazandırır.
+let RENT_ALPHA = 0.7; // simülasyonla kalibre edildi (grup bazında kazanma farkını en aza indirir)
+const rentTable = price => { const k = Math.pow(price / 170, RENT_ALPHA); return RENT_MULT.map(m => r5(price * m * k)); };
 
 function buildBoard() {
   const tiles = [];
@@ -20,7 +23,7 @@ function buildBoard() {
     if (/^[A-F][0-2]$/.test(t)) {
       const g = t[0], k = +t[1], price = GROUPS[g][k];
       const avg = GROUPS[g].reduce((a, b) => a + b) / 3;
-      tiles.push({ i, type: 'prop', g, price, houseCost: r5(avg * 0.6), rent: RENT_MULT.map(m => r5(price * m)) });
+      tiles.push({ i, type: 'prop', g, price, houseCost: r5(price * 0.6), rent: rentTable(price) });
     } else if (t === 'S') tiles.push({ i, type: 'station', price: 200, rent: [25, 50, 100, 200] });
     else tiles.push({ i, type: t.toLowerCase() });
   });
@@ -29,6 +32,9 @@ function buildBoard() {
 const BOARD = buildBoard();
 const GROUP_TILES = {};
 BOARD.forEach(t => { if (t.type === 'prop') (GROUP_TILES[t.g] = GROUP_TILES[t.g] || []).push(t.i); });
+function setPricing(alpha) { RENT_ALPHA = alpha; for (const t of BOARD) if (t.type === 'prop') t.rent = rentTable(t.price); }
+// Kat (ev/otel) bedeli: arsa fiyatı × oda ayarı (houseCostMul). Her arsa kendi fiyatına göre öder.
+const hc = (g, t) => (t.type === 'prop' ? r5(t.price * g.cfg.houseCostMul * (g.cfg.startCash / 1000) * Math.pow((g.n - 1) / 3, g.cfg.houseOppExp)) : 0); // başlangıç parası ve rakip sayısıyla ölçeklenir (kira geliri ∝ rakip sayısı)
 const STATIONS = BOARD.filter(t => t.type === 'station').map(t => t.i);
 
 // ---- Varsayılan kural seti (oda kurulurken ayarlanabilir) ----
@@ -53,10 +59,12 @@ const ARENA = {
   turnSeconds: 40,
   finalRound: 28, finalRoundByN: { 2: 40, 3: 34, 4: 30, 5: 27, 6: 25 }, lengthMul: 1,
   houseStock: 40, roundCap: 80, partial: 1.5,
+  houseOppExp: 1,
+  houseCostMul: 1.3,       // kat bedeli = arsa fiyatı × bu değer × (başlangıç parası/1000) × (rakip sayısı/3)
 };
 const CLASSIC = { ...ARENA, lock: false, auction: false, jackpot: true, bankruptToCreditor: true, underdogBonus: 0, underdogEvery: 0,
   maintenance: 0, wealthTaxEvery: 0, eventEvery: 0, earlyRounds: 0, buildPerTurn: 0, loans: false,
-  finalRound: Infinity, finalRoundByN: null, houseStock: 32, roundCap: 400, partial: 1 };
+  finalRound: Infinity, finalRoundByN: null, houseStock: 32, roundCap: 400, partial: 1, houseCostMul: 0.6 };
 
 // ---- Şans destesi: 20 kart (kalan kartlar oyunculara açık) ----
 const DECK = [
@@ -116,7 +124,7 @@ function newGame(n, cfg, seed) {
 
 function netWorth(g, p) {
   let w = p.cash - (p.debt || 0);
-  for (const t of BOARD) if (g.owner[t.i] === p.id) w += t.price + (t.houseCost || 0) * g.level[t.i] * 0.5;
+  for (const t of BOARD) if (g.owner[t.i] === p.id) w += t.price + hc(g, t) * g.level[t.i] * 0.5;
   return w;
 }
 const ownedBy = (g, id) => BOARD.filter(t => g.owner[t.i] === id);
@@ -162,7 +170,7 @@ function maintOf(g, p) {
 function raise(g, p, need) {
   while (p.cash < need) {
     const withH = ownedBy(g, p.id).filter(t => g.level[t.i] > 0).sort((a, b) => g.level[b.i] - g.level[a.i]);
-    if (withH.length) { const t = withH[0]; g.level[t.i]--; g.houses++; p.cash += Math.floor(t.houseCost / 2); continue; }
+    if (withH.length) { const t = withH[0]; g.level[t.i]--; g.houses++; p.cash += Math.floor(hc(g, t) / 2); continue; }
     const props = ownedBy(g, p.id).sort((a, b) => a.price - b.price);
     if (!props.length) return false;
     const t = props[0]; g.owner[t.i] = -1; p.cash += Math.floor(t.price / 2);
@@ -235,9 +243,10 @@ function botBuild(g, p) {
       if (!hasGroup(g, p.id, grp)) continue;
       if (g.cfg.buildPerTurn && p.built >= g.cfg.buildPerTurn) return;
       const t = GROUP_TILES[grp].map(i => BOARD[i]).sort((a, b) => g.level[a.i] - g.level[b.i])[0];
-      if (g.level[t.i] >= 5 || g.houses <= 0 || p.cash - t.houseCost < reserve(g)) continue;
-      g.level[t.i]++; g.houses--; p.cash -= t.houseCost; p.built++; progress = true;
-      fx(g, { k: 'b', tile: t.i }); fx(g, { k: 'm', p: p.id, amt: -t.houseCost, w: 'build' });
+      const cost = hc(g, t);
+      if (g.level[t.i] >= 5 || g.houses <= 0 || p.cash - cost < reserve(g)) continue;
+      g.level[t.i]++; g.houses--; p.cash -= cost; p.built++; progress = true;
+      fx(g, { k: 'b', tile: t.i }); fx(g, { k: 'm', p: p.id, amt: -cost, w: 'build' });
       if (g.houses <= 0 && !g.final && g.cfg.finalRound !== Infinity) { g.final = true; say(g, 'Ev stoğu bitti: FİNAL FAZI'); banner(g, '⏱️', 'Ev stoğu bitti: FİNAL FAZI (kiralar ×2)', 'warn'); }
     }
   }
@@ -259,7 +268,7 @@ function passedGo(g, p, frac = 1) {
 function toJail(g, p) { p.pos = 8; p.jail = 1; fx(g, { k: 'jail', p: p.id }); }
 
 function landOn(g, p, depth = 0) {
-  const t = BOARD[p.pos];
+  const t = BOARD[p.pos]; if (g.landHook) g.landHook(p, t);
   switch (t.type) {
     case 'prop': case 'station': {
       if (t.type === 'prop') { // yol çalışması etkinliği
@@ -329,8 +338,8 @@ function landOn(g, p, depth = 0) {
 }
 
 // ---- Hedef seçtiren Şans kartları ----
-const groupStake = (g, pid, k) => GROUP_TILES[k].reduce((sum, i) => sum + (g.owner[i] === pid ? BOARD[i].price + (BOARD[i].houseCost || 0) * g.level[i] : 0), 0);
-const rivalStake = (g, pid, k) => GROUP_TILES[k].reduce((sum, i) => sum + (g.owner[i] >= 0 && g.owner[i] !== pid ? BOARD[i].price + (BOARD[i].houseCost || 0) * g.level[i] : 0), 0);
+const groupStake = (g, pid, k) => GROUP_TILES[k].reduce((sum, i) => sum + (g.owner[i] === pid ? BOARD[i].price + hc(g, BOARD[i]) * g.level[i] : 0), 0);
+const rivalStake = (g, pid, k) => GROUP_TILES[k].reduce((sum, i) => sum + (g.owner[i] >= 0 && g.owner[i] !== pid ? BOARD[i].price + hc(g, BOARD[i]) * g.level[i] : 0), 0);
 function setEvent(g, grp, type, until, who) {
   g.events = g.events.filter(e => e.group !== grp); g.events.push({ group: grp, type, until });
   const ic = { festival: '🎉', renewal: '🏗️', flood: '⛈️', roadwork: '🚧' }[type], tx = { festival: 'Festival: kiralar ×1.5 (2 tur)', renewal: 'Kentsel dönüşüm: kiralar ×0.6 (2 tur)', flood: 'Sel: bu tur kira yok' }[type];
@@ -406,6 +415,7 @@ function spawnEvent(g) {
 }
 
 function endRound(g) {
+  if (g.roundHook) g.roundHook(g);
   const al0 = alive(g);
   const nws = g.players.map(p => Math.round(netWorth(g, p)));
   g.hist.push(nws);
@@ -449,4 +459,4 @@ function playGame(n, cfg, seed, setup) {
 
 module.exports = { ARENA, CLASSIC, BOARD, GROUPS, GROUP_TILES, STATIONS, EVENTS, playGame, newGame, netWorth, ownedBy, hasGroup, countGroup, rentOf,
   moveTo, landOn, pay, gain, fx, banner, endRound, botValue, botBuyWants, botBuild, toJail, nm, say, tn, glabel, RESERVE, reserve, canOwn, maintOf, startOfTurn, startAuction,
-  finalRoundFor, alive, DECK, CARD, cardOptions, autoChoice, applyPick };
+  finalRoundFor, alive, DECK, CARD, cardOptions, autoChoice, applyPick, hc, setPricing, rentTable };
