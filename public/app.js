@@ -8,7 +8,7 @@ let sess = null, S = null, es = null, tradeDraft = null, last = {}, tokEls = {},
 let gameBuilt = false, zoom = 1, lastFx = 0, lastRoll = -1, rollAnim = -1, moveHold = 0, lastBanner = 0, lastKey = '', bidVal = 0, bidTile = -1, lockedBid = null, resultShown = false, setOpen = false;
 try { sess = JSON.parse(localStorage.getItem('arena')); zoom = +localStorage.getItem('arena-zoom') || 1; } catch {}
 
-const APP_VERSION = '2.2.0';
+const APP_VERSION = '2.3.0';
 const api = async (path, body, ms = 20000) => {
   const ctl = typeof AbortController !== 'undefined' ? new AbortController() : null, to = setTimeout(() => ctl && ctl.abort(), ms);
   try { const r = await fetch('/api/' + path, { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ ...body, ...(sess || {}) }), signal: ctl ? ctl.signal : undefined }); return await r.json(); }
@@ -90,7 +90,7 @@ function renderHome(app) {
 const SET_UI = [
   ['💰 Para', [['startCash', 'Başlangıç parası', '₺'], ['salary', 'Başlangıç maaşı (her turda)', '₺'], ['loanRate', 'Kredi faizi (her tur)', '%'], ['maxDebt', 'Azami kredi borcu', '₺']]],
   ['⏱ Süre', [['lengthMul', 'Oyun uzunluğu', '×'], ['turnSeconds', 'Hamle süresi', ' sn']]],
-  ['⚖️ Denge', [['houseCostMul', 'Kat (ev/otel) bedeli: arsa fiyatı ×', '×'], ['maintenance', 'Bakım (mülk başı)', '₺'], ['wealthTaxEvery', 'Servet vergisi: kaç turda bir (0 = kapalı)', ' tur'], ['wealthTaxPct', 'Servet vergisi oranı', '%'],
+  ['⚖️ Denge', [['emergencyLoan', 'Borç krizinde acil kredi (tek sefer, 0 = kapalı)', '₺'], ['houseCostMul', 'Kat (ev/otel) bedeli: arsa fiyatı ×', '×'], ['maintenance', 'Bakım (mülk başı)', '₺'], ['wealthTaxEvery', 'Servet vergisi: kaç turda bir (0 = kapalı)', ' tur'], ['wealthTaxPct', 'Servet vergisi oranı', '%'],
     ['underdogEvery', 'Geri dönüş desteği: kaç turda bir (0 = kapalı)', ' tur'], ['underdogAmount', 'Geri dönüş desteği tutarı', '₺'], ['earlyRounds', 'Erken oyun sınırı (0 = kapalı)', ' tur'], ['buildPerTurn', 'İnşaat izni: tur başı (0 = sınırsız)', '']]],
   ['🎉 Etkinlik', [['eventEvery', 'Mahalle etkinliği: kaç turda bir (0 = kapalı)', ' tur']]],
 ];
@@ -159,6 +159,8 @@ function updateGame() {
   // üst durum çubuğu
   const prog = S.final ? 1 : Math.min(1, (S.round - 1) / S.finalAt);
   const chips = [`<span class="ch">💎 Net ${money(me.nw)}</span>`, `<span class="ch">💵 ${money(me.cash)}</span>`];
+  if (S.final && S.elimNext >= 0) chips.unshift(`<span class="ch warn">☠️ Tur sonunda elenecek: ${esc(S.players[S.elimNext].name)}</span>`);
+  if (me.alive && me.cash < 150) chips.push(`<span class="ch warn">⚠️ Nakit az</span>`);
   if (me.debt) chips.push(`<span class="ch warn">🏦 Borç ${money(me.debt)}</span>`);
   chips.push(`<span class="ch">🏠 Ev stoğu ${S.houses}</span>`);
   if (S.open && me.maint) chips.push(`<span class="ch">🛠 Bakım ${money(me.maint)}/tur</span>`);
@@ -169,11 +171,15 @@ function updateGame() {
   setHTML('#banner', S.banner ? `<div class="banner ${S.banner.tone}" data-id="${S.banner.id}"><span class="ic">${S.banner.icon}</span><span>${esc(S.banner.text)}</span></div>` : '');
   setHTML('#tiles', S.board.map(tileHTML).join(''));
   const rc = S.rollId === rollAnim ? 'roll' : '';
+  const mv = S.move, mp = mv && S.players[mv.by];
+  const lastBox = mv ? `<div class="last" data-id="${mv.id}"><div class="lh"><span class="mu" style="font-size:3.6cqw">SON HAMLE</span><span style="color:${mp.color}">${mp.av} ${esc(mp.name)}</span><span class="dice sm">${die(mv.dice[0], rc)}${die(mv.dice[1], rc)}</span></div>
+      <ul><li>📍 ${esc(mp.name)} → <b>${esc(S.board[mp.pos].name)}</b></li>${mv.lines.map(l => `<li>${fmtLog(l)}</li>`).join('')}</ul></div>` : `<div class="last"><div class="lh"><span class="mu">Henüz hamle yok</span></div></div>`;
+  const preBox = (S.pre && S.pre.length && (!mv || mv.closed)) ? `<div class="pre">${S.pre.map(l => fmtLog(l)).join('<br>')}</div>` : '';
+  const dnote = S.debt ? `<div class="dnote">🚨 ${esc(S.players[S.debt.who].name)} borç krizinde · ${money(S.debt.amt)}</div>` : '';
   setHTML('#mid', S.over ? `<div style="font-size:12cqw">🏆</div><div class="who">${S.players[S.winner].av} ${esc(S.players[S.winner].name)}</div><div class="mu">kazandı</div>` :
-    `<div class="who"><span class="a">${cur.av}</span><span style="color:${cur.color}">${mine ? 'Senin sıran' : esc(cur.name)}</span></div>
-     ${S.lastRoll ? `<div class="dice">${die(S.lastRoll[0], rc)}${die(S.lastRoll[1], rc)}</div>` : '<div style="height:13cqw"></div>'}
-     <div class="bar"><i id="tbar"></i></div><div class="mu"><span class="tsec"></span></div>
-     <div class="mu">${S.open ? '' : '🔒 Satın alma kapalı · ' + S.players.filter(p => p.alive && p.lapped).length + '/' + S.players.filter(p => p.alive).length + ' tur attı'}</div>`);
+    `<div class="who"><span class="a">${cur.av}</span><span style="color:${cur.color}">${mine ? 'Senin sıran' : esc(cur.name)}</span><span class="tsec mu" style="font-size:4cqw;margin-left:4px"></span></div>
+     <div class="bar"><i id="tbar"></i></div>${dnote}${lastBox}${preBox}
+     ${S.open ? '' : `<div class="mu">🔒 Satın alma kapalı · ${S.players.filter(p => p.alive && p.lapped).length}/${S.players.filter(p => p.alive).length} tur attı</div>`}`);
   setHTML('#actions', actions(me, mine));
   const bn = $('#bidn'); if (bn) bn.textContent = money(bidVal);
   // oyuncu listesi: net değere göre sıralı
@@ -186,7 +192,7 @@ function updateGame() {
     <div style="text-align:right"><b>${money(p.cash)}</b><div class="mu">💎 ${money(p.nw)}</div></div></div>`; }).join(''));
   setHTML('#tools', `<button onclick="playerSheet(${S.you})">🏠<br><small>Mülklerim</small></button><button onclick="tradeSheet()" ${S.pending || S.trade || !me.alive ? 'disabled' : ''}>🤝<br><small>Takas</small></button><button onclick="bankSheet()" ${S.cfg.loans ? '' : 'disabled'}>🏦<br><small>Banka</small></button><button onclick="deckSheet()">🃏<br><small>Şans ${S.deck ? S.deck.remaining + '/' + S.deck.total : ''}</small></button><button onclick="rulesSheet()">📖<br><small>Kurallar</small></button>`);
   setHTML('#log', S.log.slice(-14).reverse().map(l => `<div>${fmtLog(l)}</div>`).join(''));
-  ensureTokens(); tickBar();
+  ensureTokens(); tickBar(); syncDebtSheet();
 }
 function fmtLog(s) {
   let h = esc(s);
@@ -203,6 +209,11 @@ function actions(me, mine) {
   if (S.over) return `<button class="pri big-btn" onclick="showResult()">🏆 Sonuçları gör</button>`;
   if (!me.alive) return `<div class="card mu">Elendin — oyunu izliyorsun.</div>`;
   const pe = S.pending, tr = S.trade, tw = '<div class="timer"><i class="tm"></i></div>';
+  if (S.debt && !(pe && pe.type === 'auction')) {
+    const d = S.debt, dp = S.players[d.who], tn2 = d.to >= 0 ? S.players[d.to].name : 'banka';
+    if (d.who === S.you) return `<div class="card" style="border:2px solid var(--bad)"><div class="big">🚨 Borç krizi: ${money(d.amt)}</div><div class="mu">${esc(d.info)} → ${esc(tn2)} · nakdin ${money(me.cash)}</div><div class="timer"><i class="dtm"></i></div><button class="pri big-btn" onclick="debtMin=false;debtSheet()">Çözüm seçeneklerini aç (<span class="dsec"></span>)</button></div>`;
+    return `<div class="card" style="border:2px solid var(--bad)"><div class="big">🚨 ${dp.av} ${esc(dp.name)} borç krizinde</div><div class="mu">${money(d.amt)} · ${esc(d.info)} → ${esc(tn2)}</div><div class="timer"><i class="dtm"></i></div><div class="mu">Varlık satıyor, kredi alıyor ya da iflas ediyor… <span class="dsec"></span></div></div>`;
+  }
   if (tr && tr.to === S.you) { const a = S.players[tr.from], myN = (tr.n && tr.n[S.you]) || 0;
     return `<div class="card"><div class="big">🤝 ${a.av} ${esc(a.name)} ${myN ? 'karşı teklif yolladı' : 'sana teklif yolladı'}</div><div class="mu">Teklifleşme: ${a.name} ${(tr.n && tr.n[tr.from]) || 1}/2 · sen ${myN}/2</div>${tw}<div class="two"><div><div class="mu">SEN ALIRSIN</div>${tr.give.map(pcard).join('')}${tr.giveCash ? `<div class="big" style="font-size:22px">+ ${money(tr.giveCash)}</div>` : ''}${!tr.give.length && !tr.giveCash ? '<div class="mu">—</div>' : ''}</div>
     <div><div class="mu">SEN VERİRSİN</div>${tr.get.map(pcard).join('')}${tr.getCash ? `<div class="big" style="font-size:22px">− ${money(tr.getCash)}</div>` : ''}${!tr.get.length && !tr.getCash ? '<div class="mu">—</div>' : ''}</div></div>
@@ -224,9 +235,9 @@ function actions(me, mine) {
   }
   if (pe && pe.type === 'auction') {
     const t = S.board[pe.tile], done = pe.bids[S.you], elig = !(S.cfg.earlyRounds && S.round <= S.cfg.earlyRounds && t.type === 'prop' && S.players[S.you] && ownedInGroup(S.you, t.g) >= 2 && S.board.filter(x => x.g === t.g).length >= 3), rs = Math.floor(t.price / 2);
-    return `<div class="card"><div class="pcard"><div class="band" style="background:${GC[t.g || 'S']}"></div><div style="flex:1"><div class="mu">🔨 AÇIK ARTIRMA · gizli teklif</div><div class="t1">${esc(t.name)}</div><div class="mu">Liste ${money(t.price)} · taban ${money(rs)} · 2. fiyat kuralı</div></div><div class="big tsec" style="font-size:28px"></div></div>
+    return `<div class="card"><div class="pcard"><div class="band" style="background:${GC[t.g || 'S']}"></div><div style="flex:1"><div class="mu">🔨 ${pe.seller !== undefined ? 'MÜLK SATIŞI · satıcı ' + esc(S.players[pe.seller].name) : 'AÇIK ARTIRMA'} · gizli teklif</div><div class="t1">${esc(t.name)}</div><div class="mu">Liste ${money(t.price)} · taban ${money(rs)} · 2. fiyat kuralı</div></div><div class="big tsec" style="font-size:28px"></div></div>
     <div class="timer"><i class="tm"></i></div><div class="stack" style="margin:4px 0 8px">${S.players.filter(p => p.alive).map(p => `<span class="av" style="border-color:${p.color};opacity:${pe.bids[p.id] ? 1 : .35}" title="${esc(p.name)}">${pe.bids[p.id] ? '✓' : p.av}</span>`).join('')}<span class="mu" style="margin-left:10px;align-self:center">${S.players.filter(p => p.alive && pe.bids[p.id]).length}/${S.players.filter(p => p.alive).length} teklif verdi</span></div>
-    ${!elig ? '<div class="mu">Erken oyun sınırı: bu gruptan 3. mülkü alamazsın, izliyorsun.</div>' : done ? `<div class="num">🔒 ${lockedBid !== null ? money(lockedBid) : 'Teklif verildi'}</div><div class="mu" style="text-align:center">Diğerleri bekleniyor…</div>` :
+    ${pe.seller === S.you ? '<div class="mu" style="text-align:center">Mülkün satışta: teklifler bekleniyor…</div>' : !elig ? '<div class="mu">Erken oyun sınırı: bu gruptan 3. mülkü alamazsın, izliyorsun.</div>' : done ? `<div class="num">🔒 ${lockedBid !== null ? money(lockedBid) : 'Teklif verildi'}</div><div class="mu" style="text-align:center">Diğerleri bekleniyor…</div>` :
       `<div class="num" id="bidn"></div><div class="step" style="justify-content:center"><button onclick="bidAdj(-50)">−50</button><button onclick="bidAdj(-10)">−10</button><button onclick="bidAdj(10)">+10</button><button onclick="bidAdj(50)">+50</button></div>
       <div class="qk"><button onclick="setBid(${rs})">Taban</button><button onclick="setBid(${t.price})">Liste</button><button onclick="setBid(${Math.round(t.price * 1.2 / 10) * 10})">+%20</button><button onclick="setBid(${me.cash})">Tümü</button></div>
       <div class="pbtn"><button class="ok big-btn" onclick="submitBid()">Teklif ver 🔨</button><button class="big-btn" onclick="submitBid(0)">Pas</button></div>`}</div>`;
@@ -237,8 +248,9 @@ function actions(me, mine) {
 }
 const ownedInGroup = (pid, g) => S.board.filter(t => t.g === g && S.owner[t.i] === pid).length;
 function rollNow() { SFX.unlock(); act({ type: 'roll' }); }
-function bidAdj(d) { bidVal = Math.max(0, Math.min(S.players[S.you].cash, bidVal + d)); $('#bidn').textContent = money(bidVal); SFX.click(); }
-function setBid(v) { bidVal = Math.max(0, Math.min(S.players[S.you].cash, v)); $('#bidn').textContent = money(bidVal); SFX.click(); }
+const bidMin = () => Math.floor(S.board[S.pending.tile].price / 2);
+function bidAdj(d) { bidVal = Math.max(bidMin(), Math.min(S.players[S.you].cash, bidVal + d)); $('#bidn').textContent = money(bidVal); SFX.click(); }
+function setBid(v) { bidVal = Math.max(bidMin(), Math.min(S.players[S.you].cash, v)); $('#bidn').textContent = money(bidVal); SFX.click(); }
 async function submitBid(v) { const amt = v === 0 ? 0 : bidVal; const r = await act({ type: 'bid', amount: amt }); if (r.ok) lockedBid = amt; }
 
 // ---- piyon animasyonu (transform tabanlı, 60fps) ----
@@ -296,6 +308,7 @@ function tickBar() {
     const tb1 = $('#tbar'); if (tb1) tb1.style.transform = `scaleX(${k})`;
     document.querySelectorAll('.tm').forEach(e => { e.style.transform = `scaleX(${S.trade && !S.pending ? Math.max(0, Math.min(1, (S.tradeDeadline - (Date.now() + S.off)) / 30000)) : k})`; });
     document.querySelectorAll('.tsec').forEach(e => { e.textContent = sec + ' sn'; });
+    if (S.debt) { const dl = S.debt.deadline - (Date.now() + S.off); document.querySelectorAll('.dtm').forEach(e => { e.style.transform = `scaleX(${Math.max(0, Math.min(1, dl / 60000))})`; }); document.querySelectorAll('.dsec').forEach(e => { e.textContent = Math.max(0, Math.ceil(dl / 1000)) + ' sn'; }); }
     if (S.pending && S.pending.type === 'auction' && !S.pending.bids[S.you] && sec <= 5 && sec !== lastSec) { lastSec = sec; SFX.tick(); }
   }, 250);
 }

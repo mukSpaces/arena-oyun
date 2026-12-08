@@ -60,6 +60,7 @@ const ARENA = {
   finalRound: 28, finalRoundByN: { 2: 40, 3: 34, 4: 30, 5: 27, 6: 25 }, lengthMul: 1,
   houseStock: 40, roundCap: 80, partial: 1.5,
   houseOppExp: 1,
+  emergencyLoan: 300,      // borç krizinde bir kez alınabilen acil kredi (0 = kapalı)
   houseCostMul: 1.3,       // kat bedeli = arsa fiyatı × bu değer × (başlangıç parası/1000) × (rakip sayısı/3)
 };
 const CLASSIC = { ...ARENA, lock: false, auction: false, jackpot: true, bankruptToCreditor: true, underdogBonus: 0, underdogEvery: 0,
@@ -112,7 +113,7 @@ function newGame(n, cfg, seed) {
     cfg, rand, n, round: 1, final: false, parking: 0, open: !cfg.lock, houses: cfg.houseStock,
     owner: new Array(32).fill(-1), level: new Array(32).fill(0),
     players: [], deck: [], over: false, winner: -1, endReason: '', leaderAt8: -1,
-    events: [], fx: [], fxId: 0, banner: null, bannerId: 0, hist: [], stats: [],
+    events: [], fx: [], fxId: 0, banner: null, bannerId: 0, hist: [], stats: [], debtQ: [], debt: null,
   };
   for (let i = 0; i < n; i++) {
     g.players.push({ id: i, cash: cfg.startCash, pos: 0, alive: true, jail: 0, lapped: false, ghost: false, debt: 0, built: 0 });
@@ -167,17 +168,19 @@ function maintOf(g, p) {
 }
 
 // borç ödeme: nakit yetmezse ev sat, sonra mülk bankaya yarı fiyata
-function raise(g, p, need) {
+// borç ödeme: nakit yetmezse önce katlar, sonra en ucuz mülkler bankaya yarı fiyata satılır; satılanlar listelenir
+function liquidate(g, p, need) {
+  const sold = []; let proceeds = 0;
   while (p.cash < need) {
     const withH = ownedBy(g, p.id).filter(t => g.level[t.i] > 0).sort((a, b) => g.level[b.i] - g.level[a.i]);
-    if (withH.length) { const t = withH[0]; g.level[t.i]--; g.houses++; p.cash += Math.floor(hc(g, t) / 2); continue; }
+    if (withH.length) { const t = withH[0], v = Math.floor(hc(g, t) / 2); g.level[t.i]--; g.houses++; p.cash += v; proceeds += v; sold.push(`${tn(g, t.i)} katı`); continue; }
     const props = ownedBy(g, p.id).sort((a, b) => a.price - b.price);
-    if (!props.length) return false;
-    const t = props[0]; g.owner[t.i] = -1; p.cash += Math.floor(t.price / 2);
-    say(g, `${nm(p)} borç için ${tn(g, t.i)} bankaya sattı`);
+    if (!props.length) break;
+    const t = props[0], v = Math.floor(t.price / 2); g.owner[t.i] = -1; p.cash += v; proceeds += v; sold.push(tn(g, t.i));
   }
-  return true;
+  return { ok: p.cash >= need, sold, proceeds };
 }
+const raise = (g, p, need) => liquidate(g, p, need).ok;
 function bankrupt(g, p, creditor) {
   say(g, `${nm(p)} elendi`); banner(g, '☠️', `${nm(p)} elendi`, 'bad'); fx(g, { k: 'out', p: p.id });
   p.alive = false; p.ghost = true; p.debt = 0;
@@ -189,8 +192,12 @@ function bankrupt(g, p, creditor) {
   p.cash = 0;
   checkEnd(g);
 }
-function pay(g, p, amt, to, why) { // to: oyuncu ya da null (banka)
+const DEBT_WHY = { rent: 'kira', tax: 'vergi', maint: 'bakım bedeli', interest: 'kredi faizi', card: 'Şans kartı', jail: 'hapis ücreti', event: 'yol çalışması', wealth: 'servet vergisi' };
+function pay(g, p, amt, to, why, info) { // to: oyuncu ya da null (banka)
   amt = Math.round(amt);
+  if (amt > 0 && p.cash < amt && g.interactive) { // canlı oyun: oyuncuya ödeme/satış kararı için süre ver (borç krizi)
+    g.debtQ.push({ who: p.id, amt, to: to ? to.id : -1, why, info: info || DEBT_WHY[why] || 'borç' }); return true;
+  }
   if (p.cash < amt && !raise(g, p, amt)) {
     const give = Math.max(p.cash, 0);
     if (to) to.cash += give;
@@ -231,8 +238,9 @@ function runAuction(g, t) { // simülasyon: bot teklifleri
   const price = Math.max(10, Math.min(bids[0].b, (bids[1] ? bids[1].b + 10 : 10)));
   bids[0].p.cash -= price; g.owner[t.i] = bids[0].p.id;
 }
-function startAuction(g, t) { // canlı oyun: gizli teklif
-  g.pending = { type: 'auction', tile: t.i, bids: {} };
+function startAuction(g, t, opts) { // canlı oyun: gizli teklif (opts.seller: oyuncu kendi mülkünü satıyorsa)
+  g.pending = { type: 'auction', tile: t.i, bids: {}, minBid: Math.floor(t.price / 2) };
+  if (opts && opts.seller !== undefined) { g.pending.seller = opts.seller; g.pending.bids[opts.seller] = 0; }
   for (const x of alive(g)) if (!canOwn(g, x.id, t)) g.pending.bids[x.id] = 0;
 }
 function botBuild(g, p) {
@@ -273,7 +281,7 @@ function landOn(g, p, depth = 0) {
     case 'prop': case 'station': {
       if (t.type === 'prop') { // yol çalışması etkinliği
         const rw = eventsOn(g, t.g).find(e => e.type === 'roadwork');
-        if (rw) { say(g, `🚧 ${nm(p)} yol çalışmasına denk geldi: 30₺`); if (!pay(g, p, 30, null, 'event')) return; }
+        if (rw) { say(g, `🚧 ${nm(p)} yol çalışmasına denk geldi: 30₺`); if (!pay(g, p, 30, null, 'event', `${tn(g, t.i)} yol çalışması`)) return; }
       }
       const o = g.owner[t.i];
       if (o === -1) {
@@ -294,11 +302,11 @@ function landOn(g, p, depth = 0) {
         say(g, `${nm(p)} → ${nm(ow)}: ${tn(g, t.i)} kirası ${rt}₺`);
         banner(g, '💸', `${tn(g, t.i)}: ${nm(p)} → ${nm(ow)} · ${rt}₺ kira`, 'rent');
         g.stats[p.id].rentOut += rt; g.stats[o].rentIn += rt;
-        pay(g, p, rt, ow, 'rent');
+        pay(g, p, rt, ow, 'rent', `${tn(g, t.i)} kirası`);
       }
       return;
     }
-    case 'tax': { const a = 100; say(g, `${nm(p)} vergi ödedi: ${a}₺`); if (g.cfg.jackpot) g.parking += a; pay(g, p, a, null, 'tax'); return; }
+    case 'tax': { const a = 100; say(g, `${nm(p)} vergi ödedi: ${a}₺`); if (g.cfg.jackpot) g.parking += a; pay(g, p, a, null, 'tax', 'vergi karesi'); return; }
     case 'park': if (g.cfg.jackpot && g.parking) { gain(g, p, g.parking, 'park'); g.parking = 0; } return;
     case 'gotojail': say(g, `${nm(p)} hapse girdi`); banner(g, '👮', `${nm(p)} hapse girdi`, 'warn'); toJail(g, p); return;
     case 'ch': {
@@ -424,7 +432,7 @@ function endRound(g) {
   const c = g.cfg;
   if (c.wealthTaxEvery && g.round % c.wealthTaxEvery === 0 && al0.length > 2) { // servet vergisi
     const hi = al0.reduce((m, x) => netWorth(g, x) > netWorth(g, m) ? x : m), tax = Math.round(netWorth(g, hi) * c.wealthTaxPct / 100);
-    if (tax > 0) { say(g, `🏛️ Servet vergisi: ${nm(hi)} %${c.wealthTaxPct} = ${tax}₺ ödedi`); banner(g, '🏛️', `Servet vergisi: ${nm(hi)} ${tax}₺ ödedi`, 'warn'); pay(g, hi, tax, null, 'wealth'); }
+    if (tax > 0) { say(g, `🏛️ Servet vergisi: ${nm(hi)} %${c.wealthTaxPct} = ${tax}₺ ödedi`); banner(g, '🏛️', `Servet vergisi: ${nm(hi)} ${tax}₺ ödedi`, 'warn'); pay(g, hi, tax, null, 'wealth', `servet vergisi (%${c.wealthTaxPct})`); }
   }
   if (c.underdogEvery && g.round % c.underdogEvery === 0 && alive(g).length > 2) { // periyodik geri dönüş desteği
     const low = alive(g).reduce((m, x) => netWorth(g, x) < netWorth(g, m) ? x : m);
@@ -459,4 +467,4 @@ function playGame(n, cfg, seed, setup) {
 
 module.exports = { ARENA, CLASSIC, BOARD, GROUPS, GROUP_TILES, STATIONS, EVENTS, playGame, newGame, netWorth, ownedBy, hasGroup, countGroup, rentOf,
   moveTo, landOn, pay, gain, fx, banner, endRound, botValue, botBuyWants, botBuild, toJail, nm, say, tn, glabel, RESERVE, reserve, canOwn, maintOf, startOfTurn, startAuction,
-  finalRoundFor, alive, DECK, CARD, cardOptions, autoChoice, applyPick, hc, setPricing, rentTable };
+  finalRoundFor, alive, liquidate, bankrupt, DECK, CARD, cardOptions, autoChoice, applyPick, hc, setPricing, rentTable };

@@ -99,3 +99,14 @@ table{width:100%;border-collapse:collapse;font-size:13px} td,th{padding:5px 4px;
 .cf{position:fixed;top:-20px;width:9px;height:14px;z-index:90;pointer-events:none;animation:cf linear forwards}
 @keyframes cf{to{transform:translateY(110vh) rotate(720deg);opacity:.9}}
 .stat{display:flex;gap:10px;align-items:center;padding:8px;background:var(--card2);border-radius:12px;margin:6px 0}.stat .e{font-size:26px}
+
+/* ortadaki son hamle kutusu */
+.last{width:100%;background:#fffaf0;border:1px solid #f1e3bf;border-radius:10px;padding:5px 7px;text-align:left;animation:slideIn .35s ease-out}
+.last .lh{display:flex;align-items:center;gap:6px;font-weight:800;font-size:4.6cqw;margin-bottom:2px;flex-wrap:wrap}
+.last ul{margin:0;padding:0;list-style:none} .last li{font-size:4.5cqw;line-height:1.28;padding:1.5px 0;font-weight:600}
+.dice.sm{margin:0 0 0 auto;gap:5px} .dice.sm .die{width:8.2cqw;height:8.2cqw;border-radius:16%;padding:9%;gap:3%}
+.pre{width:100%;font-size:3.8cqw;color:var(--mu);text-align:left;padding:0 4px} .dnote{width:100%;background:#fde8e8;color:#a32226;font-weight:800;font-size:4.2cqw;border-radius:8px;padding:3px 6px}
+#mid .who{font-size:6cqw} #mid .who .a{font-size:8cqw}
+.acts{display:flex;flex-direction:column;gap:4px;min-width:118px} .acts button{min-height:34px;padding:4px 8px;font-size:12px;box-shadow:none;background:#fff}
+.dbig{font-size:34px;font-weight:900;color:var(--bad)}
+#tools{flex-wrap:nowrap;gap:5px} #tools button{padding:8px 2px;font-size:12px;min-width:0} #tools button small{font-size:11px}

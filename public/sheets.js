@@ -1,9 +1,10 @@
 'use strict';
 // Alt sayfalar: mahalle detayı, oyuncu/mülk özeti, takas masası, banka, kurallar, kazanan ekranı.
-function closeSheet() { $('#sheet').innerHTML = ''; tradeDraft = null; }
-function sheet(html, keepScroll) {
-  const old = keepScroll && $('#sheet > .sheet > div'), st = old ? old.scrollTop : 0;
-  $('#sheet').innerHTML = `<div class="sheet" onclick="if(event.target===this)closeSheet()"><div>${html}<button style="width:100%;margin-top:10px" onclick="closeSheet()">Kapat</button></div></div>`;
+let debtOpen = false, debtMin = false, debtId = null;
+function closeSheet() { $('#sheet').innerHTML = ''; tradeDraft = null; debtOpen = false; }
+function sheet(html, keepScroll, btn) {
+  const old = keepScroll && $('#sheet > .sheet > div'), st = old ? old.scrollTop : 0, js = btn ? btn.js : 'closeSheet()';
+  $('#sheet').innerHTML = `<div class="sheet" onclick="if(event.target===this)${js}"><div>${html}<button style="width:100%;margin-top:10px" onclick="${js}">${btn ? btn.label : 'Kapat'}</button></div></div>`;
   if (keepScroll) { const n = $('#sheet > .sheet > div'); if (n) n.scrollTop = st; }
 }
 const groupTiles = g => S.board.filter(t => t.g === g);
@@ -23,10 +24,38 @@ function tileSheet(i) {
       const can = S.turn === S.you && !S.pending;
       h += `<div class="row" style="margin-top:8px"><button class="ok" ${can ? '' : 'disabled'} onclick="act({type:'build',tile:${i}}).then(()=>tileSheet(${i}))">🔨 Kat ekle (${money(t.houseCost)})</button><button ${can ? '' : 'disabled'} onclick="act({type:'sell',tile:${i}}).then(()=>tileSheet(${i}))">Kat sat</button></div>${can ? '' : '<div class="mu">İnşaat yalnızca kendi sıranda.</div>'}`;
     }
+    if (o === S.you) { // mülkü bankaya sat / açık artırmaya çıkar
+      const can2 = S.turn === S.you && !S.pending && !S.trade && !S.debt, v = Math.floor(t.price / 2);
+      h += `<div class="row" style="margin-top:6px"><button ${can2 && !lv ? '' : 'disabled'} onclick="act({type:'sellprop',tile:${i}}).then(r=>r.ok&&closeSheet())">🏦 Bankaya sat (+${money(v)})</button><button ${can2 && !lv ? '' : 'disabled'} onclick="act({type:'auctionprop',tile:${i}}).then(r=>r.ok&&closeSheet())">🔨 Açık artırmaya çıkar (≥${money(v)})</button></div>${lv ? '<div class="mu">Mülkü satmadan önce katlarını sat.</div>' : ''}`;
+    }
   } else h += `<div class="mu" style="margin-top:8px">${{ go: 'Her geçişte maaş. Geri dönüş bonusu en düşük net değerli oyuncuya.', jail: 'Çift at, 50₺ öde ya da 3 turda çık. Hapisteyken kira alırsın.', park: 'Hiçbir şey olmaz (jackpot yok).', gotojail: 'Hapse gidersin.', ch: 'Şans kartı çekersin: para, saldırı, savunma ya da fırsat. Kalan kartları 🃏 Şans düğmesinden görebilirsin.', tax: '100₺ vergi.' }[t.type] || ''}</div>`;
   sheet(h);
 }
 
+function debtSheet() {
+  const d = S.debt; if (!d || d.who !== S.you) return; debtOpen = true;
+  const me = S.players[S.you], to = d.to >= 0 ? S.players[d.to] : null, need = Math.max(0, d.amt - me.cash), au = S.pending && S.pending.type === 'auction';
+  const mine = S.board.filter(t => S.owner[t.i] === S.you), fv = t => Math.floor((t.houseCost || 0) / 2);
+  const liq = mine.reduce((sum, t) => sum + Math.floor(t.price / 2) + (t.type === 'prop' ? S.level[t.i] * fv(t) : 0), 0);
+  const room = Math.max(0, S.cfg.maxDebt - me.debt), canLoan = S.cfg.loans && room >= 50, canEm = S.cfg.emergencyLoan > 0 && me.emerg, loanAmt = Math.ceil(need / 50) * 50, emAmt = Math.ceil(need / 10) * 10;
+  const rows = mine.map(t => { const lv = S.level[t.i], v = Math.floor(t.price / 2);
+    return `<div class="pcard"><div class="band" style="background:${GC[t.g || 'S']}"></div><div style="flex:1;min-width:0"><div class="t1" style="font-size:15px">${esc(t.name)}${lv ? ` · ${lv === 5 ? 'otel' : lv + ' kat'}` : ''}</div><div class="mu">liste ${money(t.price)}</div></div>
+    <div class="acts">${lv > 0 ? `<button ${au ? 'disabled' : ''} onclick="act({type:'sell',tile:${t.i}})">Kat sat +${money(fv(t))}</button>` : `<button ${au ? 'disabled' : ''} onclick="act({type:'sellprop',tile:${t.i}})">Bankaya sat +${money(v)}</button><button ${au ? 'disabled' : ''} onclick="act({type:'auctionprop',tile:${t.i}})">İhaleye çıkar (≥${money(v)})</button>${to ? `<button ${au ? 'disabled' : ''} onclick="act({type:'payprop',tile:${t.i}})">${esc(to.name)}'a ver (−${money(t.price)})</button>` : ''}`}</div></div>`; }).join('');
+  sheet(`<div style="text-align:center"><div class="big" style="color:var(--bad)">🚨 BORÇ KRİZİ</div><div class="dbig">${money(d.amt)}</div><div class="mu">${esc(d.info)} → <b>${esc(to ? to.name : 'banka')}</b></div></div>
+  <div class="timer"><i class="dtm"></i></div><div class="mu" style="text-align:center">Süre dolunca otomatik çözülür: <b class="dsec"></b></div>
+  <div class="two" style="margin:8px 0"><div><div class="mu">Nakdin</div><div class="big" style="font-size:20px">${money(me.cash)}</div></div><div><div class="mu">Eksik</div><div class="big" style="font-size:20px;color:var(--bad)">${money(need)}</div></div></div>
+  <div class="mu">Satabileceğin toplam (bankaya yarı fiyat): <b>${money(liq)}</b> ${liq + me.cash >= d.amt ? '✅ yeter' : '⚠️ tek başına yetmez'}</div>
+  ${au ? `<div class="banner auction" style="margin:8px 0"><span class="ic">🔨</span><span>İhale sürüyor: ${esc(S.board[S.pending.tile].name)} · teklifler bekleniyor</span></div>` : ''}
+  <h4 style="margin:12px 0 4px">Mülklerin</h4>${rows || '<div class="mu">Satacak mülkün kalmadı.</div>'}
+  <h4 style="margin:12px 0 4px">Kredi</h4>
+  <div class="qk">${canLoan ? `<button ${need > 0 && loanAmt <= room && !au ? '' : 'disabled'} onclick="act({type:'loan',amount:${loanAmt}})">Eksiği kredi ile kapat (+${money(loanAmt)})</button>` : '<span class="mu">Kredi kapalı ya da limit dolu</span>'}</div>
+  ${S.cfg.emergencyLoan > 0 ? `<div class="qk"><button ${canEm && need > 0 && emAmt <= S.cfg.emergencyLoan && !au ? '' : 'disabled'} onclick="act({type:'emergency'})">🚑 Acil kredi (tek sefer, en fazla ${money(S.cfg.emergencyLoan)}) +${money(emAmt)}</button></div><div class="mu">${me.emerg ? 'Faiz diğer kredi gibi işler, net değerden düşülür.' : 'Acil krediyi zaten kullandın.'}</div>` : ''}
+  <button class="bad" style="width:100%;margin-top:12px" onclick="if(confirm('İflası kabul etmek oyundan elenmek demek. Emin misin?'))act({type:'concede'})">🏳️ İflası kabul et</button>`, true, { label: 'Küçült (borç hâlâ sürüyor)', js: 'debtMin=true;closeSheet()' });
+}
+function syncDebtSheet() { // borç kriziyle karşılaşan oyuncuya ekran kendiliğinden açılır
+  if (S.debt && S.debt.who === S.you) { if (debtId !== S.debt.at) { debtId = S.debt.at; debtMin = false; SFX.gong(); } if (!debtMin) debtSheet(); }
+  else if (debtOpen || debtId !== null) { if (debtOpen) closeSheet(); debtOpen = false; debtId = null; debtMin = false; }
+}
 function playerSheet(id) {
   const p = S.players[id], mine = id === S.you, rank = [...S.players].filter(x => x.alive).sort((a, b) => b.nw - a.nw).findIndex(x => x.id === id) + 1;
   const rows = Object.keys({ A: 1, B: 1, C: 1, D: 1, E: 1, F: 1 }).map(g => { const ts = groupTiles(g), own = ts.filter(t => S.owner[t.i] === id); if (!own.length) return '';
@@ -93,6 +122,7 @@ function rulesSheet() {
   ${c.loans ? `<p>🏦 <b>Kredi:</b> %${c.loanRate} faiz her kendi turunun başında, azami ${c.maxDebt}₺ borç.</p>` : ''}
   <p>⏱ <b>Final Fazı:</b> ev stoğu bitince ya da final turunda kiralar ×2, her tur sonunda en düşük net değerli elenir.</p>
   <p>❓ <b>Şans kartları:</b> 20 kartlık deste (para, saldırı, savunma, fırsat, hareket). Deste bitince yeniden karışır; kalan kartlar 🃏 düğmesinde açıktır.</p>
+  <p>🚨 <b>Borç krizi:</b> ödeyemediğin bir borç çıkarsa 60 sn içinde kat/mülk satabilir (bankaya yarı fiyat ya da açık artırma), alacaklı oyuncuya mülkle ödeyebilir, kredi veya (tek sefer) acil kredi alabilir ya da iflası kabul edebilirsin. Süre dolarsa otomatik çözülür ve ne satıldığı yazılır. Final fazında tur sonunda kimin elineceği üst çubukta görünür.</p>
   <p>🤖 <b>Bot devri:</b> çıkan ya da bağlantısı kopan oyuncunun yerine hemen bot oynar; dönünce kaldığı yerden devam eder.</p></div>`);
 }
 
