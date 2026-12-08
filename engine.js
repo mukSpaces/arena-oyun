@@ -113,7 +113,7 @@ function newGame(n, cfg, seed) {
     cfg, rand, n, round: 1, final: false, parking: 0, open: !cfg.lock, houses: cfg.houseStock,
     owner: new Array(32).fill(-1), level: new Array(32).fill(0),
     players: [], deck: [], over: false, winner: -1, endReason: '', leaderAt8: -1,
-    events: [], fx: [], fxId: 0, banner: null, bannerId: 0, hist: [], stats: [], debtQ: [], debt: null,
+    events: [], fx: [], fxId: 0, banner: null, bannerId: 0, hist: [], stats: [], debtQ: [], debt: null, elims: [],
   };
   for (let i = 0; i < n; i++) {
     g.players.push({ id: i, cash: cfg.startCash, pos: 0, alive: true, jail: 0, lapped: false, ghost: false, debt: 0, built: 0 });
@@ -172,16 +172,18 @@ function maintOf(g, p) {
 function liquidate(g, p, need) {
   const sold = []; let proceeds = 0;
   while (p.cash < need) {
-    const withH = ownedBy(g, p.id).filter(t => g.level[t.i] > 0).sort((a, b) => g.level[b.i] - g.level[a.i]);
-    if (withH.length) { const t = withH[0], v = Math.floor(hc(g, t) / 2); g.level[t.i]--; g.houses++; p.cash += v; proceeds += v; sold.push(`${tn(g, t.i)} katı`); continue; }
-    const props = ownedBy(g, p.id).sort((a, b) => a.price - b.price);
-    if (!props.length) break;
-    const t = props[0], v = Math.floor(t.price / 2); g.owner[t.i] = -1; p.cash += v; proceeds += v; sold.push(tn(g, t.i));
+    const opts = ownedBy(g, p.id).map(t => (g.level[t.i] > 0 ? { t, floor: true, v: Math.floor(hc(g, t) / 2) } : { t, floor: false, v: Math.floor(t.price / 2) }));
+    if (!opts.length) break;
+    const short = need - p.cash, cover = opts.filter(o => o.v >= short).sort((a, b) => a.v - b.v)[0]; // eksiği tek başına kapatan en küçük varlık
+    const o = cover || opts.sort((a, b) => b.v - a.v)[0];                                           // yoksa en büyüğü sat, tekrar dene
+    if (o.floor) { g.level[o.t.i]--; g.houses++; sold.push(`${tn(g, o.t.i)} katı`); } else { g.owner[o.t.i] = -1; sold.push(tn(g, o.t.i)); }
+    p.cash += o.v; proceeds += o.v;
   }
   return { ok: p.cash >= need, sold, proceeds };
 }
 const raise = (g, p, need) => liquidate(g, p, need).ok;
-function bankrupt(g, p, creditor) {
+function bankrupt(g, p, creditor, reason, info) {
+  g.elims.push({ p: p.id, reason: reason || 'debt', info: info || '', round: g.round, props: ownedBy(g, p.id).length, cash: p.cash, debt: p.debt || 0 });
   say(g, `${nm(p)} elendi`); banner(g, '☠️', `${nm(p)} elendi`, 'bad'); fx(g, { k: 'out', p: p.id });
   p.alive = false; p.ghost = true; p.debt = 0;
   for (const t of ownedBy(g, p.id)) {
@@ -202,7 +204,7 @@ function pay(g, p, amt, to, why, info) { // to: oyuncu ya da null (banka)
     const give = Math.max(p.cash, 0);
     if (to) to.cash += give;
     if (give) { fx(g, { k: 'm', p: p.id, amt: -give, w: why }); if (to) fx(g, { k: 'm', p: to.id, amt: give, w: why }); }
-    p.cash = 0; bankrupt(g, p, to); return false;
+    p.cash = 0; bankrupt(g, p, to, 'debt', `${amt}₺ ${why ? (DEBT_WHY[why] || why) : 'borç'} ödenemedi ve tüm varlıkların satılmasına rağmen yetmedi.`); return false;
   }
   p.cash -= amt; if (to) to.cash += amt;
   if (amt) { fx(g, { k: 'm', p: p.id, amt: -amt, w: why }); if (to) fx(g, { k: 'm', p: to.id, amt, w: why }); }
@@ -441,9 +443,14 @@ function endRound(g) {
   if (!g.final && g.round >= finalRoundFor(c, g.n)) { g.final = true; say(g, 'FİNAL FAZI başladı'); banner(g, '⏱️', 'FİNAL FAZI: kiralar ×2, her tur en düşük net değer elenir', 'warn'); }
   if (g.final && !g.over) {
     const al = alive(g);
-    if (al.length > 1) { const low = al.reduce((m, x) => netWorth(g, x) < netWorth(g, m) ? x : m); say(g, 'Final Fazı: en düşük net değer elendi'); bankrupt(g, low, null); }
+    if (al.length > 1) {
+      const rank = al.map(x => ({ x, nw: Math.round(netWorth(g, x)) })).sort((a, b) => a.nw - b.nw), low = rank[0].x;
+      say(g, 'Final Fazı: en düşük net değer elendi');
+      bankrupt(g, low, null, 'final', `Final Fazı kuralı: her tur sonunda en düşük net değerli oyuncu elenir. Net değerin ${rank[0].nw}₺ ile en düşüktü (${rank.slice(1).map(r => nm(r.x) + ' ' + r.nw + '₺').join(', ')}). Net değer = nakit + mülkler − borçlar. Elenme iflas değildir, mülklerin bankaya döner.`);
+    }
   }
   g.round++;
+  if (g.final && !g.over) { const al2 = alive(g); if (al2.length > 1) { const lo = al2.reduce((m, x) => netWorth(g, x) < netWorth(g, m) ? x : m); banner(g, '☠️', `Final turu: şu an en düşük net değer ${nm(lo)} (${Math.round(netWorth(g, lo))}₺), tur sonunda elenir`, 'warn'); say(g, `☠️ Final turu: tur sonunda ${nm(lo)} elenecek (şu anki en düşük net değer)`); } }
   g.events = g.events.filter(e => e.until >= g.round);
   if (!g.over && c.eventEvery && g.round > 1 && g.round % c.eventEvery === 0) spawnEvent(g);
   if (!g.over && g.round > c.roundCap) {

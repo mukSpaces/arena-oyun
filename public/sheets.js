@@ -32,6 +32,14 @@ function tileSheet(i) {
   sheet(h);
 }
 
+function elimSheet(e) { // elenen oyuncuya nedenini açıkça gösterir
+  const label = { final: 'Final Fazı elemesi', debt: 'İflas: borç ödenemedi', concede: 'İflası kabul ettin' }[e.reason] || 'Elendin';
+  sheet(`<div style="text-align:center"><div style="font-size:54px">☠️</div><h3 style="margin:0">Elendin</h3><div class="mu">${label} · tur ${e.round}</div></div>
+  <div class="card" style="box-shadow:none;background:var(--card2);margin-top:10px">${esc(e.info)}</div>
+  <div class="two"><div><div class="mu">Elendiğinde nakdin</div><div class="big" style="font-size:20px">${money(e.cash)}</div></div><div><div class="mu">Kalan mülk / borç</div><div class="big" style="font-size:20px">${e.props} / ${money(e.debt)}</div></div></div>
+  <div class="mu" style="margin-top:8px">Oyunu izlemeye devam edebilir ya da ana menüye dönebilirsin.</div>
+  <button style="width:100%;margin-top:8px" onclick="leaveGame()">Ana menü</button>`, false, { label: 'Oyunu izle', js: 'closeSheet()' });
+}
 function debtSheet() {
   const d = S.debt; if (!d || d.who !== S.you) return; debtOpen = true;
   const me = S.players[S.you], to = d.to >= 0 ? S.players[d.to] : null, need = Math.max(0, d.amt - me.cash), au = S.pending && S.pending.type === 'auction';
@@ -42,7 +50,7 @@ function debtSheet() {
     return `<div class="pcard"><div class="band" style="background:${GC[t.g || 'S']}"></div><div style="flex:1;min-width:0"><div class="t1" style="font-size:15px">${esc(t.name)}${lv ? ` · ${lv === 5 ? 'otel' : lv + ' kat'}` : ''}</div><div class="mu">liste ${money(t.price)}</div></div>
     <div class="acts">${lv > 0 ? `<button ${au ? 'disabled' : ''} onclick="act({type:'sell',tile:${t.i}})">Kat sat +${money(fv(t))}</button>` : `<button ${au ? 'disabled' : ''} onclick="act({type:'sellprop',tile:${t.i}})">Bankaya sat +${money(v)}</button><button ${au ? 'disabled' : ''} onclick="act({type:'auctionprop',tile:${t.i}})">İhaleye çıkar (≥${money(v)})</button>${to ? `<button ${au ? 'disabled' : ''} onclick="act({type:'payprop',tile:${t.i}})">${esc(to.name)}'a ver (−${money(t.price)})</button>` : ''}`}</div></div>`; }).join('');
   sheet(`<div style="text-align:center"><div class="big" style="color:var(--bad)">🚨 BORÇ KRİZİ</div><div class="dbig">${money(d.amt)}</div><div class="mu">${esc(d.info)} → <b>${esc(to ? to.name : 'banka')}</b></div></div>
-  <div class="timer"><i class="dtm"></i></div><div class="mu" style="text-align:center">Süre dolunca otomatik çözülür: <b class="dsec"></b></div>
+  <div class="timer"><i class="dtm"></i></div><div class="mu" style="text-align:center">Süre dolunca 30 sn ek süre verilir, sonra otomatik çözülür: <b class="dsec"></b></div>
   <div class="two" style="margin:8px 0"><div><div class="mu">Nakdin</div><div class="big" style="font-size:20px">${money(me.cash)}</div></div><div><div class="mu">Eksik</div><div class="big" style="font-size:20px;color:var(--bad)">${money(need)}</div></div></div>
   <div class="mu">Satabileceğin toplam (bankaya yarı fiyat): <b>${money(liq)}</b> ${liq + me.cash >= d.amt ? '✅ yeter' : '⚠️ tek başına yetmez'}</div>
   ${au ? `<div class="banner auction" style="margin:8px 0"><span class="ic">🔨</span><span>İhale sürüyor: ${esc(S.board[S.pending.tile].name)} · teklifler bekleniyor</span></div>` : ''}
@@ -122,7 +130,7 @@ function rulesSheet() {
   ${c.loans ? `<p>🏦 <b>Kredi:</b> %${c.loanRate} faiz her kendi turunun başında, azami ${c.maxDebt}₺ borç.</p>` : ''}
   <p>⏱ <b>Final Fazı:</b> ev stoğu bitince ya da final turunda kiralar ×2, her tur sonunda en düşük net değerli elenir.</p>
   <p>❓ <b>Şans kartları:</b> 20 kartlık deste (para, saldırı, savunma, fırsat, hareket). Deste bitince yeniden karışır; kalan kartlar 🃏 düğmesinde açıktır.</p>
-  <p>🚨 <b>Borç krizi:</b> ödeyemediğin bir borç çıkarsa 60 sn içinde kat/mülk satabilir (bankaya yarı fiyat ya da açık artırma), alacaklı oyuncuya mülkle ödeyebilir, kredi veya (tek sefer) acil kredi alabilir ya da iflası kabul edebilirsin. Süre dolarsa otomatik çözülür ve ne satıldığı yazılır. Final fazında tur sonunda kimin elineceği üst çubukta görünür.</p>
+  <p>🚨 <b>Borç krizi:</b> ödeyemediğin bir borç çıkarsa 60 sn içinde kat/mülk satabilir (bankaya yarı fiyat ya da açık artırma), alacaklı oyuncuya mülkle ödeyebilir, kredi veya (tek sefer) acil kredi alabilir ya da iflası kabul edebilirsin. Süre dolarsa 30 sn ek süre verilir, sonra otomatik çözülür ve ne satıldığı yazılır (otomatik çözümde sana kendiliğinden kredi verilmez). Elenirsen nedeni ayrıca bir ekranda açıkça gösterilir. Final fazında tur sonunda kimin elineceği üst çubukta görünür.</p>
   <p>🤖 <b>Bot devri:</b> çıkan ya da bağlantısı kopan oyuncunun yerine hemen bot oynar; dönünce kaldığı yerden devam eder.</p></div>`);
 }
 

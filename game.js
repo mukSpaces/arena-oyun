@@ -95,18 +95,18 @@ function activateDebt(g) {
     g.say(`🚨 ${p.name} borç krizinde: ${d.amt}₺ (${d.info})`); E.banner(g, '🚨', `${p.name} borç krizinde: ${d.amt}₺ · ${d.info}`, 'bad');
   }
 }
-function abandonDebt(g, d) { // iflas: kalan nakit alacaklıya, mülkler bankaya (ayar), oyuncunun diğer borçları silinir
+function abandonDebt(g, d, reason, info) { // iflas: kalan nakit alacaklıya, mülkler bankaya (ayar), oyuncunun diğer borçları silinir
   const p = g.players[d.who], to = d.to >= 0 && g.players[d.to].alive ? g.players[d.to] : null;
   g.debt = null; g.debtQ = g.debtQ.filter(x => x.who !== d.who);
-  E.bankrupt(g, p, to);
+  E.bankrupt(g, p, to, reason || 'concede', info || 'İflası kendin kabul ettin.');
 }
-function autoSettle(g, d) { // bot / süresi dolan oyuncu: önce kredi, sonra satış; ne yapıldığı açıkça yazılır
+function autoSettle(g, d, allowLoan) { // bot / süresi dolan oyuncu: (yalnız bot için kredi), sonra akıllı satış; ne yapıldığı açıkça yazılır
   const p = g.players[d.who]; let short = Math.max(0, d.amt - p.cash);
-  if (short > 0 && g.cfg.loans) { const amt = Math.ceil(short / 50) * 50; if (amt + p.debt <= g.cfg.maxDebt) { p.debt += amt; E.gain(g, p, amt, 'loan'); g.say(`🏦 ${p.name} borç için ${amt}₺ kredi aldı`); short = 0; } }
+  if (allowLoan && short > 0 && g.cfg.loans) { const amt = Math.ceil(short / 50) * 50; if (amt + p.debt <= g.cfg.maxDebt) { p.debt += amt; E.gain(g, p, amt, 'loan'); g.say(`🏦 ${p.name} borç için ${amt}₺ kredi aldı`); short = 0; } }
   if (p.cash < d.amt) {
     const r = E.liquidate(g, p, d.amt);
     if (r.sold.length) { g.say(`💼 ${p.name} borcunu ödemek için sattı: ${r.sold.join(', ')} (+${r.proceeds}₺)`); E.banner(g, '💼', `${p.name} borç için sattı: ${r.sold.join(', ')} (+${r.proceeds}₺)`, 'warn'); }
-    if (!r.ok) { g.say(`${p.name} borcu ödeyemedi: ${d.amt}₺ → iflas`); abandonDebt(g, d); return; }
+    if (!r.ok) { g.say(`${p.name} borcu ödeyemedi: ${d.amt}₺ → iflas`); abandonDebt(g, d, 'debt', `${d.amt}₺ ${d.info} borcunu ödeyemedin. Tüm varlıkların satıldı${r.sold.length ? ' (' + r.sold.join(', ') + ')' : ''} ama ${d.amt - p.cash}₺ eksik kaldı.`); return; }
   }
 }
 function settleCheck(g) { // nakit yettiyse borcu öde, sıradaki borca geç, bekleyen akışı sürdür
@@ -230,7 +230,7 @@ const ACTIONS = {
   },
   concede(g, p) { // iflası kabul et
     const d = g.debt; if (!d || d.who !== p.id) return err('Borç krizinde değilsin');
-    g.say(`${p.name} iflasını ilan etti`); abandonDebt(g, d);
+    g.say(`${p.name} iflasını ilan etti`); abandonDebt(g, d, 'concede', `İflası kendin kabul ettin (borç ${d.amt}₺, ${d.info}).`);
   },
   loan(g, p, a) {
     if (!g.cfg.loans) return err('Kredi kapalı');
@@ -355,8 +355,7 @@ function tick(g, isConn) {
   if (pe && pe.type === 'auction') {
     for (const x of g.players) if (x.alive && pe.bids[x.id] === undefined) {
       const ap = autopilot(g, x, isConn(x.id));
-      if (ap ? botReady(g.T.botDelay) : now > g.deadline) {
-        if (!ap) x.afk++;
+      if (ap ? botReady(g.T.botDelay) : now > g.deadline) { // ihalede teklif vermemek meşru bir tercih: "uyuyor" sayılmaz
         pe.bids[x.id] = ap ? Math.max(0, Math.min(E.botValue(g, x, BOARD[pe.tile]), x.cash - 20)) : 0; changed = true;
       }
     }
@@ -364,8 +363,13 @@ function tick(g, isConn) {
     return changed;
   }
   if (g.debt) { // borç krizi: bot/ayrılmış oyuncu hemen, insan süre dolunca otomatik çözülür
-    const d = g.debt, who = g.players[d.who], ap = autopilot(g, who, isConn(who.id));
-    if (ap ? now - d.at > g.T.botDelay : now > d.deadline) { if (!ap) who.afk++; autoSettle(g, d); settleCheck(g); return true; }
+    const d = g.debt, who = g.players[d.who], conn = isConn(who.id);
+    if (who.isBot) { if (now - d.at > g.T.botDelay) { autoSettle(g, d, true); settleCheck(g); return true; } return changed; }
+    if (!conn) { if (now - d.at > 20000) { autoSettle(g, d, false); settleCheck(g); return true; } return changed; } // ayrılmış oyuncuya 20 sn dönme fırsatı
+    if (now > d.deadline) { // bağlı insan: önce uyar ve ek süre ver, sonra otomatik çöz (afk sayacı bu kararı etkilemez)
+      if (!d.extended) { d.extended = true; d.deadline = now + 30000; g.say(`⏰ ${who.name}: süre doldu, 30 sn ek süre verildi`); E.banner(g, '⏰', `${who.name}: borç için süre doldu, 30 sn ek süre`, 'warn'); return true; }
+      autoSettle(g, d, false); settleCheck(g); return true;
+    }
     return changed;
   }
   if (pe && pe.type === 'pick') { // hedef seçimi: bot/ayrılmış oyuncu hemen, insan süre dolunca otomatik seçer
@@ -427,6 +431,7 @@ function view(g, you, conn) {
     lastRoll: g.lastRoll, rollId: g.rollId, over: g.over, winner: g.winner, endReason: g.endReason, trade: g.trade, tradeDeadline: g.tradeDeadline, you,
     owner: g.owner, level: g.level, log: g.logs.slice(-30), events: g.events, banner: g.banner, fx: g.fx, labels: GROUP_LABEL,
     wealthIn: untilNext(g.round, g.cfg.wealthTaxEvery), eventIn: untilNext(g.round, g.cfg.eventEvery),
+    elims: g.elims.slice(-4),
     debt: g.debt && { who: g.debt.who, amt: g.debt.amt, to: g.debt.to, info: g.debt.info, at: g.debt.at, deadline: g.debt.deadline }, debtQueue: g.debtQ.length,
     move: g.move && { id: g.move.id, by: g.move.by, dice: g.move.dice, lines: g.move.lines.slice(-6), closed: g.move.closed }, pre: g.pre.slice(-3),
     elimNext: g.final && !g.over && E.alive(g).length > 1 ? E.alive(g).reduce((m, x) => nws[x.id] < nws[m.id] ? x : m).id : -1,

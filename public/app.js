@@ -8,7 +8,7 @@ let sess = null, S = null, es = null, tradeDraft = null, last = {}, tokEls = {},
 let gameBuilt = false, zoom = 1, lastFx = 0, lastRoll = -1, rollAnim = -1, moveHold = 0, lastBanner = 0, lastKey = '', bidVal = 0, bidTile = -1, lockedBid = null, resultShown = false, setOpen = false;
 try { sess = JSON.parse(localStorage.getItem('arena')); zoom = +localStorage.getItem('arena-zoom') || 1; } catch {}
 
-const APP_VERSION = '2.3.1';
+const APP_VERSION = '2.3.2';
 const api = async (path, body, ms = 20000) => {
   const ctl = typeof AbortController !== 'undefined' ? new AbortController() : null, to = setTimeout(() => ctl && ctl.abort(), ms);
   try { const r = await fetch('/api/' + path, { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ ...body, ...(sess || {}) }), signal: ctl ? ctl.signal : undefined }); return await r.json(); }
@@ -161,7 +161,7 @@ function updateGame() {
   const chips = [`<span class="ch">💎 Net ${money(me.nw)}</span>`, `<span class="ch">💵 ${money(me.cash)}</span>`];
   if (S.final && S.elimNext >= 0) chips.unshift(`<span class="ch warn">☠️ Tur sonunda elenecek: ${esc(S.players[S.elimNext].name)}</span>`);
   if (me.alive && me.cash < 150) chips.push(`<span class="ch warn">⚠️ Nakit az</span>`);
-  if (me.debt) chips.push(`<span class="ch warn">🏦 Borç ${money(me.debt)}</span>`);
+  if (me.debt) chips.push(`<span class="ch warn">🏦 Borç ${money(me.debt)} · faiz ${money(Math.ceil(me.debt * S.cfg.loanRate / 100))}/tur</span>`);
   chips.push(`<span class="ch">🏠 Ev stoğu ${S.houses}</span>`);
   if (S.open && me.maint) chips.push(`<span class="ch">🛠 Bakım ${money(me.maint)}/tur</span>`);
   if (S.cfg.wealthTaxEvery && S.wealthIn !== null) chips.push(`<span class="ch">🏛 Servet vergisi: ${S.wealthIn === 0 ? 'bu tur sonu' : S.wealthIn + ' tur'}</span>`);
@@ -342,6 +342,7 @@ function postState(prev, n) {
   }
   if (!snd && n_m) snd = mineMoney > 0 ? 'coin' : mineMoney < 0 ? 'coinDown' : 'click';
   if (snd) SFX[snd]();
+  if (prev.players && prev.players[n.you] && prev.players[n.you].alive && !n.players[n.you].alive && n.elims) { const e = n.elims.find(x => x.p === n.you); if (e) { SFX.out(); setTimeout(() => elimSheet(e), 1200); } }
   if (n.over && !resultShown) { resultShown = true; setTimeout(showResult, 1800); }
 }
 function floatMoney(pid, amt) {
