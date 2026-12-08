@@ -11,7 +11,7 @@ const BOTN = ['Ada', 'Can', 'Efe', 'Mira', 'Kaan', 'Deniz', 'Zeynep', 'Arda'];
 const SCHEMA = { startCash: [500, 5000, 50], salary: [0, 500, 10], maintenance: [0, 10, 1], wealthTaxEvery: [0, 12, 1], wealthTaxPct: [0, 15, 1],
   eventEvery: [0, 8, 1], earlyRounds: [0, 15, 1], underdogEvery: [0, 10, 1], underdogAmount: [0, 300, 10], loanRate: [0, 30, 1], maxDebt: [0, 2000, 50],
   turnSeconds: [15, 120, 5], buildPerTurn: [0, 6, 1], lengthMul: [0.5, 2, 0.1], houseCostMul: [0.3, 3, 0.1], emergencyLoan: [0, 1000, 50] };
-const BOOLS = ['auction', 'lock', 'loans'];
+const BOOLS = ['auction', 'lock', 'loans', 'finalPhase'];
 function cleanSettings(o) {
   const out = {};
   for (const [k, [lo, hi, st]] of Object.entries(SCHEMA)) if (o[k] !== undefined) { const v = +o[k]; if (Number.isFinite(v)) out[k] = +Math.min(hi, Math.max(lo, Math.round(v / st) * st)).toFixed(2); }
@@ -119,7 +119,7 @@ const server = http.createServer(async (req, res) => {
     }
     return json(res, { error: 'yok' }, 404);
   }
-  if (u.pathname === '/api/health') { res.writeHead(200, { 'Content-Type': 'application/json' }); return res.end(JSON.stringify({ ok: true, v: '2.3.2', rooms: rooms.size })); }
+  if (u.pathname === '/api/health') { res.writeHead(200, { 'Content-Type': 'application/json' }); return res.end(JSON.stringify({ ok: true, v: '2.4.0', rooms: rooms.size })); }
   if (u.pathname === '/api/events') {
     const [r, m] = find(u.searchParams.get('code'), u.searchParams.get('token'));
     if (!r || !m) { res.writeHead(401); return res.end(); }

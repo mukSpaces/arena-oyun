@@ -128,7 +128,7 @@ function rulesSheet() {
   ${c.earlyRounds ? `<p>🚫 <b>Erken oyun sınırı:</b> ilk ${c.earlyRounds} turda 3 arsalık bir gruptan 3. arsayı alamazsın (monopolü erkenden kilitlemeyi önler).</p>` : ''}
   ${c.buildPerTurn ? `<p>📜 <b>İnşaat izni:</b> turda en fazla ${c.buildPerTurn} kat ekleyebilirsin.</p>` : ''}
   ${c.loans ? `<p>🏦 <b>Kredi:</b> %${c.loanRate} faiz her kendi turunun başında, azami ${c.maxDebt}₺ borç.</p>` : ''}
-  <p>⏱ <b>Final Fazı:</b> ev stoğu bitince ya da final turunda kiralar ×2, her tur sonunda en düşük net değerli elenir.</p>
+  ${c.finalPhase ? '<p>⏱ <b>Final Fazı:</b> ev stoğu bitince ya da final turunda kiralar ×2, her tur sonunda en düşük net değerli elenir.</p>' : `<p>🏁 <b>Oyun sonu:</b> ${S.finalAt}. turun sonunda oyun biter; en yüksek net değerli oyuncu kazanır (ya da son kalan). Eleme ve kira artışı yok.</p>`}
   <p>❓ <b>Şans kartları:</b> 20 kartlık deste (para, saldırı, savunma, fırsat, hareket). Deste bitince yeniden karışır; kalan kartlar 🃏 düğmesinde açıktır.</p>
   <p>🚨 <b>Borç krizi:</b> ödeyemediğin bir borç çıkarsa 60 sn içinde kat/mülk satabilir (bankaya yarı fiyat ya da açık artırma), alacaklı oyuncuya mülkle ödeyebilir, kredi veya (tek sefer) acil kredi alabilir ya da iflası kabul edebilirsin. Süre dolarsa 30 sn ek süre verilir, sonra otomatik çözülür ve ne satıldığı yazılır (otomatik çözümde sana kendiliğinden kredi verilmez). Elenirsen nedeni ayrıca bir ekranda açıkça gösterilir. Final fazında tur sonunda kimin elineceği üst çubukta görünür.</p>
   <p>🤖 <b>Bot devri:</b> çıkan ya da bağlantısı kopan oyuncunun yerine hemen bot oynar; dönünce kaldığı yerden devam eder.</p></div>`);

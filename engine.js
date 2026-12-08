@@ -57,6 +57,7 @@ const ARENA = {
   loans: true, loanRate: 10, maxDebt: 400, // bankadan kredi (her kendi turunun başında %loanRate faiz)
   botAggro: 0.6,           // 0 pasif … 1 çok agresif
   turnSeconds: 40,
+  finalPhase: false,       // Final Fazı: kiralar ×2, her tur en düşük net değerli elenir. Kapalıysa oyun son turun sonunda biter (en yüksek net değer kazanır)
   finalRound: 28, finalRoundByN: { 2: 40, 3: 34, 4: 30, 5: 27, 6: 25 }, lengthMul: 1,
   houseStock: 40, roundCap: 80, partial: 1.5,
   houseOppExp: 1,
@@ -257,7 +258,7 @@ function botBuild(g, p) {
       if (g.level[t.i] >= 5 || g.houses <= 0 || p.cash - cost < reserve(g)) continue;
       g.level[t.i]++; g.houses--; p.cash -= cost; p.built++; progress = true;
       fx(g, { k: 'b', tile: t.i }); fx(g, { k: 'm', p: p.id, amt: -cost, w: 'build' });
-      if (g.houses <= 0 && !g.final && g.cfg.finalRound !== Infinity) { g.final = true; say(g, 'Ev stoğu bitti: FİNAL FAZI'); banner(g, '⏱️', 'Ev stoğu bitti: FİNAL FAZI (kiralar ×2)', 'warn'); }
+      if (g.houses <= 0 && !g.final && g.cfg.finalPhase && g.cfg.finalRound !== Infinity) { g.final = true; say(g, 'Ev stoğu bitti: FİNAL FAZI'); banner(g, '⏱️', 'Ev stoğu bitti: FİNAL FAZI (kiralar ×2)', 'warn'); }
     }
   }
 }
@@ -440,7 +441,7 @@ function endRound(g) {
     const low = alive(g).reduce((m, x) => netWorth(g, x) < netWorth(g, m) ? x : m);
     gain(g, low, c.underdogAmount, 'bonus'); say(g, `📈 Destek: ${nm(low)} +${c.underdogAmount}₺ (en düşük net değer)`); banner(g, '📈', `Geri dönüş desteği: ${nm(low)} +${c.underdogAmount}₺`, 'ok');
   }
-  if (!g.final && g.round >= finalRoundFor(c, g.n)) { g.final = true; say(g, 'FİNAL FAZI başladı'); banner(g, '⏱️', 'FİNAL FAZI: kiralar ×2, her tur en düşük net değer elenir', 'warn'); }
+  if (c.finalPhase && !g.final && g.round >= finalRoundFor(c, g.n)) { g.final = true; say(g, 'FİNAL FAZI başladı'); banner(g, '⏱️', 'FİNAL FAZI: kiralar ×2, her tur en düşük net değer elenir', 'warn'); }
   if (g.final && !g.over) {
     const al = alive(g);
     if (al.length > 1) {
@@ -453,7 +454,9 @@ function endRound(g) {
   if (g.final && !g.over) { const al2 = alive(g); if (al2.length > 1) { const lo = al2.reduce((m, x) => netWorth(g, x) < netWorth(g, m) ? x : m); banner(g, '☠️', `Final turu: şu an en düşük net değer ${nm(lo)} (${Math.round(netWorth(g, lo))}₺), tur sonunda elenir`, 'warn'); say(g, `☠️ Final turu: tur sonunda ${nm(lo)} elenecek (şu anki en düşük net değer)`); } }
   g.events = g.events.filter(e => e.until >= g.round);
   if (!g.over && c.eventEvery && g.round > 1 && g.round % c.eventEvery === 0) spawnEvent(g);
-  if (!g.over && g.round > c.roundCap) {
+  { const fr = finalRoundFor(c, g.n); if (!c.finalPhase && !g.over && g.round === fr && fr <= c.roundCap) { banner(g, '🏁', `SON TUR! Bu tur sonunda oyun biter, en yüksek net değer kazanır`, 'warn'); say(g, `🏁 Son tur (${fr}): tur sonunda en yüksek net değerli oyuncu kazanır`); } }
+  const capRound = c.finalPhase ? c.roundCap : Math.min(c.roundCap, finalRoundFor(c, g.n));
+  if (!g.over && g.round > capRound) {
     g.winner = alive(g).reduce((m, x) => netWorth(g, x) > netWorth(g, m) ? x : m).id;
     g.over = true; g.endReason = 'cap';
   }

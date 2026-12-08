@@ -8,7 +8,7 @@ let sess = null, S = null, es = null, tradeDraft = null, last = {}, tokEls = {},
 let gameBuilt = false, zoom = 1, lastFx = 0, lastRoll = -1, rollAnim = -1, moveHold = 0, lastBanner = 0, lastKey = '', bidVal = 0, bidTile = -1, lockedBid = null, resultShown = false, setOpen = false;
 try { sess = JSON.parse(localStorage.getItem('arena')); zoom = +localStorage.getItem('arena-zoom') || 1; } catch {}
 
-const APP_VERSION = '2.3.2';
+const APP_VERSION = '2.4.0';
 const api = async (path, body, ms = 20000) => {
   const ctl = typeof AbortController !== 'undefined' ? new AbortController() : null, to = setTimeout(() => ctl && ctl.abort(), ms);
   try { const r = await fetch('/api/' + path, { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ ...body, ...(sess || {}) }), signal: ctl ? ctl.signal : undefined }); return await r.json(); }
@@ -94,7 +94,7 @@ const SET_UI = [
     ['underdogEvery', 'Geri dönüş desteği: kaç turda bir (0 = kapalı)', ' tur'], ['underdogAmount', 'Geri dönüş desteği tutarı', '₺'], ['earlyRounds', 'Erken oyun sınırı (0 = kapalı)', ' tur'], ['buildPerTurn', 'İnşaat izni: tur başı (0 = sınırsız)', '']]],
   ['🎉 Etkinlik', [['eventEvery', 'Mahalle etkinliği: kaç turda bir (0 = kapalı)', ' tur']]],
 ];
-const TOGGLES = [['lock', 'Açılış turu: herkes 1 tur atana kadar satın alma kapalı'], ['auction', 'Zorunlu açık artırma'], ['loans', 'Bankadan kredi']];
+const TOGGLES = [['finalPhase', 'Final fazı: oyun sonunda kiralar ×2 ve her tur en düşük net değerli oyuncu elenir (kapalıysa oyun belirlenen turun sonunda biter, en yüksek net değer kazanır)'], ['lock', 'Açılış turu: herkes 1 tur atana kadar satın alma kapalı'], ['auction', 'Zorunlu açık artırma'], ['loans', 'Bankadan kredi']];
 const PRESETS = { 'Dengeli': {}, 'Hızlı': { startCash: 800, lengthMul: 0.7, turnSeconds: 25, eventEvery: 2 }, 'Zengin': { startCash: 2500, salary: 250, maxDebt: 800 }, 'Zor': { startCash: 700, maintenance: 4, wealthTaxPct: 10, loanRate: 15, earlyRounds: 10 } };
 const setSetting = (k, v) => api('settings', { settings: { [k]: v } }).then(r => r.error && toast(r.error));
 const preset = name => api('settings', { settings: PRESETS[name], reset: true });
@@ -167,7 +167,7 @@ function updateGame() {
   if (S.cfg.wealthTaxEvery && S.wealthIn !== null) chips.push(`<span class="ch">🏛 Servet vergisi: ${S.wealthIn === 0 ? 'bu tur sonu' : S.wealthIn + ' tur'}</span>`);
   if (S.cfg.eventEvery && S.eventIn !== null) chips.push(`<span class="ch">🎉 Etkinlik: ${S.eventIn} tur</span>`);
   for (const e of S.events) chips.push(`<span class="ch ev">${{ festival: '🎉', roadwork: '🚧', renewal: '🏗️', flood: '⛈️' }[e.type]} ${esc(S.labels[e.group])} ${{ festival: '×1.5', roadwork: '−30₺', renewal: '×0.6', flood: 'kira yok' }[e.type]} (${e.until - S.round + 1} tur)</span>`);
-  setHTML('#top', `<div style="display:flex;justify-content:space-between;align-items:baseline"><b>Tur ${S.round}</b><span class="mu">${S.final ? '<span class="badge" style="font-size:11px">FİNAL FAZI</span> kiralar ×2' : `Final: tur ${S.finalAt} · ${Math.max(0, S.finalAt - S.round)} tur kaldı`}</span></div><div class="trk"><i style="transform:scaleX(${prog})"></i></div><div class="chips">${chips.join('')}</div>`);
+  setHTML('#top', `<div style="display:flex;justify-content:space-between;align-items:baseline"><b>Tur ${S.round}</b><span class="mu">${S.final ? '<span class="badge" style="font-size:11px">FİNAL FAZI</span> kiralar ×2' : S.cfg.finalPhase ? `Final: tur ${S.finalAt} · ${Math.max(0, S.finalAt - S.round)} tur kaldı` : (S.round >= S.finalAt ? '🏁 SON TUR · tur sonunda oyun biter' : `Oyun sonu: tur ${S.finalAt} · ${S.finalAt - S.round} tur kaldı`)}</span></div><div class="trk"><i style="transform:scaleX(${prog})"></i></div><div class="chips">${chips.join('')}</div>`);
   setHTML('#banner', S.banner ? `<div class="banner ${S.banner.tone}" data-id="${S.banner.id}"><span class="ic">${S.banner.icon}</span><span>${esc(S.banner.text)}</span></div>` : '');
   setHTML('#tiles', S.board.map(tileHTML).join(''));
   const rc = S.rollId === rollAnim ? 'roll' : '';

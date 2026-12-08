@@ -187,7 +187,7 @@ const ACTIONS = {
     p.cash -= cost; g.level[t.i]++; g.houses--; p.built++;
     E.fx(g, { k: 'm', p: p.id, amt: -cost, w: 'build' }); E.fx(g, { k: 'b', tile: t.i });
     g.say(`${p.name} ${NAMES[t.i]} geliştirdi (seviye ${g.level[t.i]})`);
-    if (g.houses <= 0 && !g.final) { g.final = true; g.say('Ev stoğu bitti: FİNAL FAZI başladı (kiralar x2)'); E.banner(g, '⏱️', 'Ev stoğu bitti: FİNAL FAZI (kiralar ×2)', 'warn'); }
+    if (g.houses <= 0 && !g.final && g.cfg.finalPhase) { g.final = true; g.say('Ev stoğu bitti: FİNAL FAZI başladı (kiralar x2)'); E.banner(g, '⏱️', 'Ev stoğu bitti: FİNAL FAZI (kiralar ×2)', 'warn'); }
   },
   sell(g, p, a) {
     if (!canSellNow(g, p)) return err('Şimdi satamazsın (kendi sıranda ve bekleyen işlem yokken)');
@@ -414,7 +414,7 @@ function tick(g, isConn) {
 }
 
 // ---- Görünüm ----
-const PUB = ['startCash', 'salary', 'lock', 'auction', 'underdogBonus', 'underdogEvery', 'underdogAmount', 'maintenance', 'maintMode', 'wealthTaxEvery', 'wealthTaxPct', 'eventEvery', 'earlyRounds', 'buildPerTurn', 'loans', 'loanRate', 'maxDebt', 'turnSeconds', 'houseStock', 'houseCostMul', 'emergencyLoan'];
+const PUB = ['startCash', 'salary', 'lock', 'auction', 'underdogBonus', 'underdogEvery', 'underdogAmount', 'maintenance', 'maintMode', 'wealthTaxEvery', 'wealthTaxPct', 'eventEvery', 'earlyRounds', 'buildPerTurn', 'loans', 'loanRate', 'maxDebt', 'turnSeconds', 'houseStock', 'houseCostMul', 'emergencyLoan', 'finalPhase'];
 const untilNext = (round, every) => every ? (Math.ceil((round + 0.0001) / every) * every - round) : null;
 const p0 = (g, i) => g.players[i];
 function view(g, you, conn) {
