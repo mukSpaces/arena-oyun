@@ -119,7 +119,7 @@ const server = http.createServer(async (req, res) => {
     }
     return json(res, { error: 'yok' }, 404);
   }
-  if (u.pathname === '/api/health') { res.writeHead(200, { 'Content-Type': 'application/json' }); return res.end(JSON.stringify({ ok: true, v: '2.3.0', rooms: rooms.size })); }
+  if (u.pathname === '/api/health') { res.writeHead(200, { 'Content-Type': 'application/json' }); return res.end(JSON.stringify({ ok: true, v: '2.3.1', rooms: rooms.size })); }
   if (u.pathname === '/api/events') {
     const [r, m] = find(u.searchParams.get('code'), u.searchParams.get('token'));
     if (!r || !m) { res.writeHead(401); return res.end(); }
@@ -150,4 +150,4 @@ setInterval(() => {
 }, 1000);
 setInterval(() => { for (const r of rooms.values()) for (const m of r.members) for (const res of m.conns) res.write(': ping\n\n'); }, 20000);
 
-server.listen(PORT, () => console.log('Arena sunucusu: http://localhost:' + PORT));
+server.listen(PORT, () => console.log('Adana-Poly sunucusu: http://localhost:' + PORT));

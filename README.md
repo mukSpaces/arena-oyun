@@ -1,4 +1,4 @@
-# Arena
+# Adana-Poly
 
 Telefonlarda oynanan, adil sıralı, garantili biten emlak oyunu (2–6 oyuncu, bot desteği), Adana mahalleleriyle.
 

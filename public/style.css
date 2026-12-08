@@ -15,7 +15,7 @@ button:disabled{opacity:.4} .row{display:flex;gap:8px;flex-wrap:wrap} .row>*{fle
 .err{background:#fde8e8;color:#a32226;padding:10px;border-radius:var(--r);margin:8px 0}
 .mu{color:var(--mu);font-size:13px} .big{font-weight:800}
 #boot{position:fixed;inset:0;background:linear-gradient(#fff,#eef2f8);display:flex;flex-direction:column;align-items:center;justify-content:center;gap:6px;z-index:50;transition:opacity .4s}
-#boot .logo{font-size:64px;animation:bob 1.4s ease-in-out infinite} #boot b{font-size:28px;letter-spacing:4px} #boot span{color:var(--mu)} #boot.out{opacity:0;pointer-events:none}
+#boot .logo{width:112px;height:112px;border-radius:26px;box-shadow:0 8px 24px rgba(20,30,60,.25);animation:bob 1.4s ease-in-out infinite} #boot b{font-size:28px;letter-spacing:4px} #boot span{color:var(--mu)} #boot.out{opacity:0;pointer-events:none}
 @keyframes bob{50%{transform:translateY(-8px)}}
 /* ---- üst durum ---- */
 #top{background:var(--card);border-radius:var(--r);box-shadow:var(--sh);padding:8px 10px;margin-bottom:6px}
@@ -110,3 +110,5 @@ table{width:100%;border-collapse:collapse;font-size:13px} td,th{padding:5px 4px;
 .acts{display:flex;flex-direction:column;gap:4px;min-width:118px} .acts button{min-height:34px;padding:4px 8px;font-size:12px;box-shadow:none;background:#fff}
 .dbig{font-size:34px;font-weight:900;color:var(--bad)}
 #tools{flex-wrap:nowrap;gap:5px} #tools button{padding:8px 2px;font-size:12px;min-width:0} #tools button small{font-size:11px}
+
+.brand{display:flex;align-items:center;gap:12px;margin:20px 0 14px}.brand img{width:68px;height:68px;border-radius:17px;box-shadow:var(--sh);flex:none}.brand h1{margin:0;font-size:30px;letter-spacing:.5px}.brand .sub{margin:2px 0 0;font-size:13px;line-height:1.3}

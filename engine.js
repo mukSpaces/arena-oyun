@@ -1,5 +1,5 @@
 'use strict';
-// Arena kural motoru v2 — saf mantık, UI/ağ yok. Simülasyon (botlar) ve canlı oyun aynı kuralları kullanır.
+// Adana-Poly kural motoru v2 — saf mantık, UI/ağ yok. Simülasyon (botlar) ve canlı oyun aynı kuralları kullanır.
 
 function rng(seed) { // mulberry32
   let a = seed >>> 0;

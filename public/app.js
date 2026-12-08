@@ -8,7 +8,7 @@ let sess = null, S = null, es = null, tradeDraft = null, last = {}, tokEls = {},
 let gameBuilt = false, zoom = 1, lastFx = 0, lastRoll = -1, rollAnim = -1, moveHold = 0, lastBanner = 0, lastKey = '', bidVal = 0, bidTile = -1, lockedBid = null, resultShown = false, setOpen = false;
 try { sess = JSON.parse(localStorage.getItem('arena')); zoom = +localStorage.getItem('arena-zoom') || 1; } catch {}
 
-const APP_VERSION = '2.3.0';
+const APP_VERSION = '2.3.1';
 const api = async (path, body, ms = 20000) => {
   const ctl = typeof AbortController !== 'undefined' ? new AbortController() : null, to = setTimeout(() => ctl && ctl.abort(), ms);
   try { const r = await fetch('/api/' + path, { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ ...body, ...(sess || {}) }), signal: ctl ? ctl.signal : undefined }); return await r.json(); }
@@ -77,7 +77,7 @@ function resetGame() { if (gameBuilt) { gameBuilt = false; tokEls = {}; shown = 
 function renderHome(app) {
   const q = new URLSearchParams(location.search).get('k') || '', keep = ($('#nm') || {}).value || localStorage.getItem('arena-name') || '';
   let rc = ''; try { rc = JSON.parse(localStorage.getItem('arena-resume')).code; } catch {}
-  app.innerHTML = `<h1>🏙️ ARENA</h1><p class="sub">Adana mahalleleriyle emlak yarışı. Adil sıra, garantili bitiş.</p>
+  app.innerHTML = `<div class="brand"><img src="/icon.svg" alt=""><div><h1>Adana-Poly</h1><div class="sub">Adana mahalleleriyle emlak yarışı. Adil sıra, garantili bitiş.</div></div></div>
   ${rc ? `<button class="pri" style="width:100%;margin-bottom:10px" onclick="resume()">↩ Oyuna dön (oda ${esc(rc)})</button>` : ''}
   <input id="nm" placeholder="Adın" maxlength="14" value="${esc(keep)}" autocomplete="off">
   <button class="pri big-btn" style="margin-top:6px" onclick="localStorage.setItem('arena-name',$('#nm').value);home('create')">Yeni oda aç</button>
@@ -118,7 +118,7 @@ function renderLobby(app) {
   <button class="pri big-btn" style="margin-top:8px" ${S.players.length < 2 ? 'disabled' : ''} onclick="api('start',{}).then(r=>r.error&&toast(r.error))">Oyunu başlat (${S.players.length}/6)</button>` : '<p class="mu" style="text-align:center">Oda sahibinin başlatması bekleniyor…</p>'}
   <button class="ghost" style="width:100%;margin-top:6px" onclick="leaveGame()">🚪 Odadan çık</button>`;
 }
-async function share(l) { try { if (navigator.share) await navigator.share({ title: 'Arena', text: 'Arena oyununa katıl', url: l }); else { await navigator.clipboard.writeText(l); toast('Link kopyalandı'); } } catch {} }
+async function share(l) { try { if (navigator.share) await navigator.share({ title: 'Adana-Poly', text: 'Adana-Poly oyununa katıl', url: l }); else { await navigator.clipboard.writeText(l); toast('Link kopyalandı'); } } catch {} }
 
 // ---- oyun iskeleti (bir kez kurulur, bölgeler ayrı güncellenir) ----
 function buildGame() {

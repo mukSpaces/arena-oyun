@@ -1,1 +1,1 @@
-{ "name": "arena", "version": "0.1.0", "private": true, "scripts": { "start": "node server.js", "sim": "node final.js", "test": "node fuzz.js" }, "engines": { "node": ">=18" } }
+{ "name": "adana-poly", "version": "0.1.0", "private": true, "scripts": { "start": "node server.js", "sim": "node final.js", "test": "node fuzz.js" }, "engines": { "node": ">=18" } }
